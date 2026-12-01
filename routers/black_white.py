@@ -1,6 +1,6 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import String, cast, select
@@ -14,6 +14,7 @@ from tools import get_page_params, paginate_query
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
 
+ListKind = Literal["user", "ip", "device"]
 LIST_TYPES = {
     "user": (BlackWhiteUser, BlackWhiteUser.user_id, "用户", "用户 ID"),
     "ip": (BlackWhiteIp, BlackWhiteIp.ip, "IP", "IP 地址"),
@@ -30,7 +31,7 @@ STATUS_LABELS = {
 async def black_white_list(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    kind: Literal["user", "ip", "device"] = "user",
+    kind: ListKind = "user",
     status: int = Query(-1, ge=-1, le=BlackWhiteStatus.WHITE),
     keyword: str = Query(""),
     page: int = Query(1, ge=1),
@@ -59,3 +60,28 @@ async def black_white_list(
         "keyword": keyword,
         "page_data": page_data,
     })
+
+
+@router.put("/admin/api/update_black_white", dependencies=[Depends(require_login)])
+async def update_black_white(
+    kind: ListKind = Body(...),
+    id: int = Body(...),
+    status: BlackWhiteStatus | Literal["normal"] = Body(...),
+    remarks: str | None = Body(None),
+    db: AsyncSession = Depends(get_db),
+):
+    model, _, _, _ = LIST_TYPES[kind]
+    item = await db.get(model, id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="名单记录不存在")
+
+    if status == "normal":
+        await db.delete(item)
+        await db.commit()
+        return {"code": 200, "msg": "已移出名单"}
+
+    item.status = status.value
+    if remarks is not None:
+        item.remarks = remarks
+    await db.commit()
+    return {"code": 200, "msg": "保存成功"}

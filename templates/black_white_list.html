@@ -42,6 +42,7 @@
                     <th scope="col">状态</th>
                     <th scope="col">备注</th>
                     <th scope="col">创建时间</th>
+                    <th scope="col">操作</th>
                 </tr>
             </thead>
             <tbody>
@@ -54,9 +55,15 @@
                     <td><span class="badge {{ badge }}">{{ label }}</span></td>
                     <td class="text-wrap text-break">{{ item.remarks or '-' }}</td>
                     <td>{{ item.created_time.strftime('%Y-%m-%d %H:%M:%S') if item.created_time else '-' }}</td>
+                    <td>
+                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                data-bs-toggle="modal" data-bs-target="#editBlackWhiteModal"
+                                data-id="{{ item.id }}" data-status="{{ item.status }}"
+                                data-remarks='{{ (item.remarks or "")|tojson }}'>编辑</button>
+                    </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="5" class="text-center text-muted py-3">暂无名单记录</td></tr>
+                <tr><td colspan="6" class="text-center text-muted py-3">暂无名单记录</td></tr>
                 {% endfor %}
             </tbody>
         </table>
@@ -82,4 +89,82 @@
         {% endif %}
     </div>
 </div>
+
+<div class="modal fade" id="editBlackWhiteModal" tabindex="-1" aria-labelledby="editBlackWhiteTitle" aria-hidden="true">
+    <div class="modal-dialog">
+        <form class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="editBlackWhiteTitle">编辑名单记录</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" name="kind" value="{{ kind }}">
+                <input type="hidden" name="id">
+                <div class="mb-3">
+                    <label for="editBlackWhiteStatus" class="form-label">状态</label>
+                    <select class="form-select" id="editBlackWhiteStatus" name="status" aria-describedby="editBlackWhiteNormalHelp" required>
+                        <option value="" disabled>请选择状态</option>
+                        <option value="normal">正常</option>
+                        {% for value, (label, badge) in status_labels.items() %}
+                        <option value="{{ value.value }}">{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text" id="editBlackWhiteNormalHelp" hidden>设为正常会移出名单，记录和备注都不会保留。</div>
+                </div>
+                <div>
+                    <label for="editBlackWhiteRemarks" class="form-label">备注</label>
+                    <textarea class="form-control" id="editBlackWhiteRemarks" name="remarks" rows="3"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="submit" class="btn btn-primary">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+(() => {
+    const modal = document.getElementById('editBlackWhiteModal');
+    const form = modal.querySelector('form');
+    const saveButton = form.querySelector('[type="submit"]');
+    const statusField = form.elements.status;
+    const remarksField = form.elements.remarks;
+    const normalHelp = document.getElementById('editBlackWhiteNormalHelp');
+
+    function updateRemarksField() {
+        const isNormal = statusField.value === 'normal';
+        remarksField.disabled = isNormal;
+        normalHelp.hidden = !isNormal;
+    }
+
+    statusField.addEventListener('change', updateRemarksField);
+
+    modal.addEventListener('show.bs.modal', (event) => {
+        const {id, status, remarks} = event.relatedTarget.dataset;
+        form.elements.id.value = id;
+        statusField.value = status;
+        if (statusField.selectedIndex === -1) statusField.value = '';
+        remarksField.value = JSON.parse(remarks);
+        updateRemarksField();
+    });
+
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        saveButton.disabled = true;
+        const isNormal = statusField.value === 'normal';
+        const data = {
+            kind: form.elements.kind.value,
+            id: Number(form.elements.id.value),
+            status: isNormal ? 'normal' : Number(statusField.value)
+        };
+        if (!isNormal) data.remarks = remarksField.value;
+        apiRequest('/admin/api/update_black_white', 'PUT', data, {onSuccess: () => {
+            bootstrap.Modal.getInstance(modal).hide();
+            setTimeout(() => location.reload(), 800);
+        }}).finally(() => { saveButton.disabled = false; });
+    });
+})();
+</script>
 {% endblock %}

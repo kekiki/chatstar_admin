@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from config import APP_TITLE, APP_HOST, APP_PORT
 from routers import auth_router, dashboard_router, user_router, user_report_router, anchor_router, order_router, app_list_router, app_review_router, product_router, gift_router, media_router, task_router, app_config_router
 from routers import black_white_router
+from routers.host_settlement import router as host_settlement_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -29,6 +30,7 @@ app.include_router(user_router)
 app.include_router(black_white_router)
 app.include_router(user_report_router)
 app.include_router(anchor_router)
+app.include_router(host_settlement_router)
 app.include_router(order_router)
 app.include_router(app_list_router)
 app.include_router(app_review_router)

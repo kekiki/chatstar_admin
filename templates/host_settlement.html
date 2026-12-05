@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% block content %}
+<h2>主播招募与 PayPal 月结</h2>
+{% if not config %}
+<p>结算配置未初始化，请确认配套 ChatStar API 已启动并使用同一个数据库。</p>
+{% else %}
+<form action="/admin/host-settlement/config" method="post" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label><input type="checkbox" name="recruiting" value="true" {% if config.recruiting %}checked{% endif %}> 接收新的主播申请</label>
+  <label>每 1 USD 对应的钻石数 <input type="number" name="diamonds_per_usd" min="1" max="1000000000" value="{{ config.diamonds_per_usd or '' }}"></label>
+  <button type="submit">保存配置</button>
+</form>
+<p>五五分成。北京时间每月 1 日结上月账，扣费前累计满 $10 出账，10 日前付款；不足结转。</p>
+<p><a href="?tab=applications">申请列表</a> · <a href="?tab=payouts">付款清单</a> · <a href="?tab=earnings">收入与退款冲正</a></p>
+<form method="get">
+  <input type="hidden" name="tab" value="{{ tab }}">
+  <input type="number" min="1" name="search" value="{{ search or '' }}" placeholder="按用户 ID 筛选">
+  <button type="submit">查询</button>{% if search %} <a href="?tab={{ tab }}">清除</a>{% endif %}
+</form>
+{% macro token() -%}<input type="hidden" name="csrf" value="{{ csrf }}">{%- endmacro %}
+{% if tab == 'applications' %}
+<table><thead><tr><th>账号</th><th>资料</th><th>状态</th><th>操作</th></tr></thead><tbody>
+{% for r in records %}<tr>
+<td>{{ r.user_id }}<br>{{ r.nickname or '—' }}</td>
+<td>{{ r.country }} · {{ r.languages }}<br>联系邮件：{{ r.contact_email or '—' }}<br>PayPal：{{ r.paypal_email or '—' }}</td>
+<td>{{ {'active':'已开通','pending':'待审核','approved':'已批准，待开通','paused':'已暂停','rejected':'未通过','withdrawn':'已撤回','closed':'账号已关闭'}.get(r.status, r.status) }}</td>
+<td>{% if r.status in ('pending','approved','active','paused') %}
+<form action="/admin/host-settlement/applications/{{ r.account_id }}" method="post">{{ token() }}
+{% if r.status == 'pending' %}
+<button name="action" value="approve">初审通过</button> <button name="action" value="reject">拒绝</button>
+{% elif r.status == 'active' %}<button name="action" value="pause">暂停接单</button>
+{% elif r.paypal_email %}
+<input type="hidden" name="paypal_email" value="{{ r.paypal_email }}">
+<label><input type="checkbox" name="verified" value="true" required> 已核验 18+、本人身份、合作协议和 PayPal 收款账户</label>
+<button name="action" value="{{ 'resume' if r.status == 'paused' else 'activate' }}">{{ '恢复接单' if r.status == 'paused' else '开通付费接单' }}</button>
+{% else %}等待主播在 App 填写 PayPal 邮箱{% endif %}
+</form>{% endif %}</td>
+</tr>{% else %}<tr><td colspan="4">没有申请</td></tr>{% endfor %}
+</tbody></table>
+{% elif tab == 'payouts' %}
+<p>在 PayPal 以 USD 按账单发全额。收款手续费若已由 PayPal 从主播收款扣除，不再手动减一次。只有确认付款成功才登记交易号。</p>
+<table><thead><tr><th>账期 / 截止日</th><th>账号 / PayPal</th><th>发款金额</th><th>状态</th><th>登记</th></tr></thead><tbody>
+{% for r in records %}<tr>
+<td>{{ r.month }}<br>{{ r.due_on }}</td><td>{{ r.user_id }}<br>{{ r.paypal_email }}</td><td>${{ r.gross_cents|usd }} USD</td>
+<td>{{ {'pending':'待付款','failed':'付款失败','paid':'已付款'}.get(r.status, r.status) }}{% if r.paypal_reference %}<br>{{ r.paypal_reference }}{% endif %}</td>
+<td>
+{% if r.status != 'paid' %}<form action="/admin/host-settlement/payouts/{{ r.id }}" method="post">{{ token() }}
+<input type="hidden" name="gross_cents" value="{{ r.gross_cents }}">
+<input name="paypal_reference" maxlength="64" placeholder="PayPal 交易号"> <input name="fee_usd" inputmode="decimal" placeholder="实际手续费 USD（选填）">
+<button name="action" value="paid">登记已付款</button> <button name="action" value="failed">标记失败</button>
+</form>{% elif r.fee_cents is none %}
+<form action="/admin/host-settlement/payouts/{{ r.id }}" method="post">{{ token() }}
+<input name="fee_usd" inputmode="decimal" placeholder="实际手续费 USD" required> <button name="action" value="fee">补录手续费</button>
+</form>{% else %}手续费 ${{ r.fee_cents|usd }}；净到账 ${{ (r.gross_cents - r.fee_cents)|usd }}{% endif %}
+</td></tr>{% else %}<tr><td colspan="5">没有付款账单</td></tr>{% endfor %}
+</tbody></table>
+{% else %}
+<p>仅在已核实退款对应到这条原消费时，登记全额分成冲正。操作不会退款给用户，也不会更改已出账的账单。</p>
+<table><thead><tr><th>ID / 来源</th><th>主播</th><th>钻石</th><th>金额（百万分之一 USD）</th><th>操作</th></tr></thead><tbody>
+{% for r in records %}<tr>
+<td>{{ r.id }} · {{ r.source_key }}<br>{{ r.recognized_at }} UTC</td><td>{{ r.user_id }}</td><td>{{ r.diamonds }}</td><td>{{ r.usd_micros }}</td>
+<td>{% if r.adjustment_id %}已冲正：{{ r.adjustment_id }}{% elif r.reversal_of %}原消费：{{ r.reversal_of }} · {{ r.refund_reference }}{% else %}
+<form action="/admin/host-settlement/earnings/{{ r.id }}/reverse" method="post">{{ token() }}<input name="refund_reference" maxlength="128" required placeholder="原消费退款凭证"> <button type="submit">登记冲正</button></form>
+{% endif %}</td></tr>{% else %}<tr><td colspan="5">没有记录</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+<p>{% if page > 1 %}<a href="?tab={{ tab }}&page={{ page - 1 }}{% if search %}&search={{ search }}{% endif %}">上一页</a>{% endif %} 第 {{ page }} 页 {% if has_more %}<a href="?tab={{ tab }}&page={{ page + 1 }}{% if search %}&search={{ search }}{% endif %}">下一页</a>{% endif %}</p>
+{% endif %}
+{% endblock %}

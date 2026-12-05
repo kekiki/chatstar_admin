@@ -48,6 +48,15 @@ Base = declarative_base()
 
 _tables_initialized = False
 
+def _upgrade_media_playback(sync_conn):
+    from sqlalchemy import inspect, text
+
+    columns = {column['name'] for column in inspect(sync_conn).get_columns('app_medias')}
+    if 'object_key' not in columns:
+        guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+        sync_conn.execute(text(f'ALTER TABLE app_medias ADD COLUMN{guard} object_key VARCHAR'))
+
+
 async def init_db_tables():
     global _tables_initialized
     if _tables_initialized:
@@ -55,6 +64,7 @@ async def init_db_tables():
     import models
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_upgrade_media_playback)
     _tables_initialized = True
 
 async def get_db():

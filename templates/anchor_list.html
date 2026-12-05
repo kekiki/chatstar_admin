@@ -40,8 +40,8 @@
                 <tr>
                     <td>{{ item.user_id }}</td>
                     <td class="avatar-thumb">
-                        {% if item.avatar %}
-                        <img src="{{ item.avatar }}" alt="头像">
+                        {% if item.resolved_avatar %}
+                        <img src="{{ item.resolved_avatar }}" alt="头像">
                         {% else %}
                         <span class="text-muted">无</span>
                         {% endif %}
@@ -73,7 +73,7 @@
                                 data-user_id="{{ item.user_id }}"
                                 data-nickname="{{ item.nickname or '' }}"
                                 data-age="{{ item.age or '' }}"
-                                data-avatar="{{ item.avatar or '' }}"
+                                data-avatar="{{ item.resolved_avatar or '' }}"
                                 data-country="{{ item.country or '' }}"
                                 data-language_name="{{ item.language_name or '' }}"
                                 data-language_code="{{ item.language_code or '' }}"

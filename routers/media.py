@@ -10,6 +10,7 @@ import os
 import tempfile
 from r2_client import R2Client
 from image_utils import compress_image
+from media_playback import managed_object_key, playback_url
 
 # Optional import for video thumbnail generation
 try:
@@ -20,6 +21,12 @@ except ImportError:
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
+
+def _store_media_source(media, url):
+    key = managed_object_key(url) if media.uses_managed_playback else None
+    media.object_key = key
+    media.url = '' if key else url
+
 
 def generate_video_thumbnail(video_bytes, filename):
     """Generate thumbnail from video bytes."""
@@ -110,6 +117,7 @@ async def media_list(
 async def upload_media(
     request: Request,
     file: UploadFile = File(...),
+    video_type: int = Query(0),
     db: AsyncSession = Depends(get_db),
     _user=Depends(lambda: None)
 ):
@@ -140,6 +148,9 @@ async def upload_media(
         r2_client = R2Client()
         link_info = await r2_client.upload_and_get_link(upload_bytes, upload_filename)
         
+        url = link_info["url"]
+        if file.content_type.startswith('video/') and video_type in (1, 2):
+            url = playback_url(link_info["object_key"], url, allow_legacy_rewrite=False)
         cover_url = None
         # 如果是视频，自动生成封面
         if file.content_type.startswith('video/'):
@@ -157,7 +168,7 @@ async def upload_media(
         return {
             "code": 200,
             "msg": "上传成功",
-            "url": link_info["url"],
+            "url": url,
             "cover": cover_url
         }
     except Exception as e:
@@ -179,12 +190,12 @@ async def add_media(
     _user = require_login(request, db)
     new_media = models.Media(
         user_id=user_id,
-        url=url,
         cover=cover,
         is_vip=is_vip,
         is_video=is_video,
         video_type=video_type
     )
+    _store_media_source(new_media, url)
     db.add(new_media)
     await db.commit()
     await db.refresh(new_media)
@@ -194,8 +205,8 @@ async def add_media(
         "media": {
             "id": new_media.id,
             "user_id": new_media.user_id,
-            "url": new_media.url,
-            "cover": new_media.cover,
+            "url": new_media.resolved_url,
+            "cover": new_media.resolved_cover,
             "is_vip": new_media.is_vip,
             "is_video": new_media.is_video,
             "video_type": new_media.video_type
@@ -223,8 +234,7 @@ async def update_media(
     if not media:
         return {"code": 404, "msg": "媒体不存在"}
 
-    if url is not None and url != "":
-        media.url = url
+    previous_url = media.resolved_url if media.object_key else (media.url or "")
     if cover is not None and cover != "":
         media.cover = cover
     if user_id is not None:
@@ -235,6 +245,10 @@ async def update_media(
         media.is_video = is_video
     if video_type is not None:
         media.video_type = video_type
+    if url:
+        _store_media_source(media, url)
+    elif not media.object_key or not media.uses_managed_playback:
+        _store_media_source(media, previous_url)
 
     await db.commit()
     await db.refresh(media)
@@ -244,8 +258,8 @@ async def update_media(
         "media": {
             "id": media.id,
             "user_id": media.user_id,
-            "url": media.url,
-            "cover": media.cover,
+            "url": media.resolved_url,
+            "cover": media.resolved_cover,
             "is_vip": media.is_vip,
             "is_video": media.is_video,
             "video_type": media.video_type

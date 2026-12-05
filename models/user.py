@@ -1,6 +1,7 @@
 from sqlalchemy import Column, Integer, ForeignKey, Boolean, String
 from database import Base
 import datetime
+from media_playback import public_asset_url
 
 class AppUser(Base):
     __tablename__ = "app_users"
@@ -47,3 +48,7 @@ class AppUser(Base):
     install_begin_timestamp_server_seconds = Column(Integer)
     install_version = Column(String(64))
     google_play_instant = Column(Boolean, default=False)
+
+    @property
+    def resolved_avatar(self):
+        return public_asset_url(self.avatar)

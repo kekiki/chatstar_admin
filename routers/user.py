@@ -223,7 +223,7 @@ async def update_user(
         "msg": "更新成功",
         "user": {
             "user_id": user.user_id,
-            "avatar": user.avatar,
+            "avatar": user.resolved_avatar,
             "nickname": user.nickname,
             "country": user.country,
             "balance": user.balance,

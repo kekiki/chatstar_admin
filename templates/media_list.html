@@ -52,10 +52,10 @@
                     <td>{{ item.id }}</td>
                     <td>{{ item.user_id }}</td>
                     <td class="cover-thumb">
-                        {% if item.cover %}
-                        <img src="{{ item.cover }}" alt="封面">
-                        {% elif item.url %}
-                        <img src="{{ item.url }}" alt="图片">
+                        {% if item.resolved_cover %}
+                        <img src="{{ item.resolved_cover }}" alt="封面">
+                        {% elif item.resolved_url %}
+                        <img src="{{ item.resolved_url }}" alt="图片">
                         {% else %}
                         <span class="text-muted">无</span>
                         {% endif %}
@@ -98,8 +98,8 @@
                         <button type="button" class="btn btn-sm btn-warning edit-media-btn"
                                 data-id="{{ item.id }}"
                                 data-user_id="{{ item.user_id }}"
-                                data-cover="{{ item.cover }}"
-                                data-url="{{ item.url }}"
+                                data-cover="{{ item.resolved_cover }}"
+                                data-url="{{ item.resolved_url }}"
                                 data-is_video="{{ item.is_video }}"
                                 data-is_vip="{{ item.is_vip }}"
                                 data-video_type="{{ item.video_type or 0 }}">
@@ -286,7 +286,8 @@ async function uploadMedia(fileInput, previewId, urlInputId, coverInputId) {
     $(previewId).html('<div class="spinner-border text-primary spinner-border-sm" role="status"></div>');
     fileInput.disabled = true;
     try {
-        const res = await fetch('/admin/api/upload_media', {method: 'POST', body: formData});
+        const videoType = Number($(fileInput.form).find('[name=video_type]').val()) || 0;
+        const res = await fetch('/admin/api/upload_media?video_type=' + videoType, {method: 'POST', body: formData});
         const data = await res.json();
         if (res.ok && data.code === 200) {
             if (file.type.startsWith('video/')) {
@@ -342,7 +343,8 @@ $('#submitEditMedia').click(async function() {
     if (!user_id) { showToast('请填写用户ID', 'warning'); return; }
     apiRequest('/admin/api/update_media', 'PUT', {
         id: Number(form.find('[name=id]').val()), user_id,
-        url: form.find('[name=media]').val(), cover: form.find('[name=cover]').val(),
+        url: fileInput.files.length > 0 ? form.find('[name=media]').val() : null,
+        cover: form.find('[name=cover]').val(),
         is_video: fileInput.files.length > 0 ? fileInput.files[0].type.startsWith('video/') : currentEditMediaData.is_video,
         video_type: Number(form.find('[name=video_type]').val()) || 0,
         is_vip: form.find('[name=is_vip]:checked').val() === 'true'

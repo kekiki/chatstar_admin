@@ -87,8 +87,8 @@
                         {% if item.package_name == '' %}无{% endif %}
                     </td>
                     <td class="avatar-cell">
-                        {% if item.avatar %}
-                        <img src="{{ item.avatar }}" alt="头像">
+                        {% if item.resolved_avatar %}
+                        <img src="{{ item.resolved_avatar }}" alt="头像">
                         {% else %}
                         <span class="text-muted">无</span>
                         {% endif %}

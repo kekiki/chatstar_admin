@@ -30,6 +30,10 @@ python -m pip install -r requirements.txt
 deactivate
 ```
 
+## 模拟通话 / 录播媒体
+
+域名配置 `R2_PUBLIC_DOMAIN`、`MEDIA_PLAYBACK_BASE_URL`、`MEDIA_LEGACY_BASE_URLS` 与 API 保持一致。管理后台只对配置所管理的通话/录播视频保存 R2 对象键，列表和预览仍使用完整 URL。先部署支持对象键的 API 再部署后台；存量回填由 API 仓库的脚本另行执行，不会随后台启动修改数据。普通媒体、封面和头像会在显示时解析到当前 `R2_PUBLIC_DOMAIN`；无需批量改写这些旧链接。
+
 ## 功能特性
 
 ### 🎯 核心功能

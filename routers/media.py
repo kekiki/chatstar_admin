@@ -1,16 +1,22 @@
-from fastapi import APIRouter, Request, Depends, Query, Body, UploadFile, File
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Request, Depends, Query, Body, UploadFile, File, Response, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select, or_, cast, String
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from tools import get_page_params, paginate_query
 import models
-import os
+from datetime import datetime, timedelta, timezone
+import logging
+import shutil
 import tempfile
-from r2_client import R2Client
+
+from jose import JWTError, jwt
+from starlette.concurrency import run_in_threadpool
+import config
+from r2_client import R2Client, PrivateMediaR2Client
 from image_utils import compress_image
-from media_playback import managed_object_key, playback_url
+from media_playback import managed_object_key
 
 # Optional import for video thumbnail generation
 try:
@@ -19,6 +25,7 @@ try:
 except ImportError:
     MOVIEPY_AVAILABLE = False
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
 
@@ -28,43 +35,48 @@ def _store_media_source(media, url):
     media.url = '' if key else url
 
 
-def generate_video_thumbnail(video_bytes, filename):
-    """Generate thumbnail from video bytes."""
-    if not MOVIEPY_AVAILABLE:
-        print("moviepy not installed, skipping thumbnail generation")
-        return None
-    
+def _private_upload_token(key, video_type, admin):
+    return jwt.encode({
+        'purpose': 'private_media_upload', 'admin': admin, 'key': key, 'video_type': video_type,
+        'exp': datetime.now(timezone.utc) + timedelta(hours=1),
+    }, config.SECRET_KEY, algorithm=config.ALGORITHM)
+
+
+def _private_upload_key(token, video_type, admin):
     try:
-        # Create temporary file for video
-        with tempfile.NamedTemporaryFile(delete=False, suffix='.mp4') as temp_video:
-            temp_video.write(video_bytes)
-            temp_video_path = temp_video.name
-        
-        # Generate thumbnail using moviepy
-        clip = VideoFileClip(temp_video_path)
-        # Get frame at 1 second (or middle if video is shorter)
-        thumbnail_time = min(1.0, clip.duration / 2) if clip.duration > 0 else 0
-        frame = clip.get_frame(thumbnail_time)
-        
-        # Save thumbnail to temporary file
-        with tempfile.NamedTemporaryFile(delete=False, suffix='.jpg') as temp_thumb:
-            from PIL import Image
-            img = Image.fromarray(frame)
-            img.save(temp_thumb.name, 'JPEG')
-            temp_thumb_path = temp_thumb.name
-        
-        # Read thumbnail bytes
-        with open(temp_thumb_path, 'rb') as f:
-            thumbnail_bytes = f.read()
-        
-        # Clean up temporary files
-        os.unlink(temp_video_path)
-        os.unlink(temp_thumb_path)
-        
-        return thumbnail_bytes
-    except Exception as e:
-        print(f"Error generating thumbnail: {e}")
+        claims = jwt.decode(token, config.SECRET_KEY, algorithms=[config.ALGORITHM],
+                            options={'require_exp': True})
+    except JWTError:
         return None
+    if (claims.get('purpose') == 'private_media_upload' and claims.get('admin') == admin
+            and claims.get('video_type') == video_type):
+        return claims.get('key')
+    return None
+
+
+def generate_video_thumbnail(video_file):
+    """Copy the spooled upload in chunks so long recordings stay off the heap."""
+    if not MOVIEPY_AVAILABLE:
+        return None
+    try:
+        from io import BytesIO
+        from PIL import Image
+
+        with tempfile.NamedTemporaryFile(suffix='.mp4') as temporary:
+            video_file.seek(0)
+            shutil.copyfileobj(video_file, temporary, length=1024 * 1024)
+            temporary.flush()
+            with VideoFileClip(temporary.name, audio=False) as clip:
+                frame = clip.get_frame(min(1.0, clip.duration / 2))
+            output = BytesIO()
+            Image.fromarray(frame).save(output, 'JPEG')
+            return output.getvalue()
+    except Exception as error:
+        logger.warning('Could not generate media thumbnail (%s)', type(error).__name__)
+        return None
+    finally:
+        video_file.seek(0)
+
 
 @router.get("/admin/media", response_class=HTMLResponse)
 async def media_list(
@@ -116,78 +128,86 @@ async def media_list(
 @router.post("/admin/api/upload_media")
 async def upload_media(
     request: Request,
+    response: Response,
     file: UploadFile = File(...),
-    video_type: int = Query(0),
+    video_type: int = Query(0, ge=0, le=2),
     db: AsyncSession = Depends(get_db),
-    _user=Depends(lambda: None)
 ):
     from routers.auth import require_login
-    _user = require_login(request, db)
-    
-    # 检查文件类型
-    if not file.content_type or (not file.content_type.startswith('image/') and not file.content_type.startswith('video/')):
+    admin = require_login(request, db)
+    response.headers['Cache-Control'] = 'private, no-store'
+    content_type = file.content_type or ''
+    is_video = content_type.startswith('video/')
+    if not (is_video or content_type.startswith('image/')):
         return {"code": 400, "msg": "只支持图片或视频文件"}
-    
+    if video_type in (1, 2) and not is_video:
+        return {"code": 400, "msg": "通话和直播素材必须使用视频文件"}
+
+    private = is_video and video_type in (1, 2)
+    filename = file.filename or 'media.bin'
     try:
-        # 读取文件内容
-        file_bytes = await file.read()
+        private_client = PrivateMediaR2Client() if private else None
+        thumbnail = await run_in_threadpool(generate_video_thumbnail, file.file) if is_video else None
+        if private_client:
+            key = await run_in_threadpool(private_client.upload_video, file.file, filename, content_type)
+            source = {"url": "", "upload_token": _private_upload_token(key, video_type, admin)}
+        else:
+            file_bytes = await file.read()
+            if not is_video:
+                try:
+                    compressed = compress_image(file_bytes, max_width=480, quality=85)
+                    file_bytes = compressed.get('bytes', file_bytes)
+                    if compressed.get('ext'):
+                        filename = f"{filename.rsplit('.', 1)[0]}.{compressed['ext']}"
+                except Exception as error:
+                    logger.warning('Could not compress media image (%s)', type(error).__name__)
+            link = await R2Client().upload_and_get_link(file_bytes, filename)
+            source = {"url": link['url']}
+    except Exception as error:
+        logger.warning('Could not upload media (private=%s, %s)', private, type(error).__name__)
+        msg = "私有视频上传失败，请检查后台的 R2 私有桶配置、写入权限和网络" if private else "上传失败"
+        return {"code": 500, "msg": msg}
 
-        # 如果是图片，先进行缩放/压缩/转码，尽量减小体积并保持清晰度
-        upload_bytes = file_bytes
-        upload_filename = file.filename
-        if file.content_type and file.content_type.startswith('image/'):
-            try:
-                comp = compress_image(file_bytes, max_width=480, quality=85)
-                upload_bytes = comp.get("bytes", file_bytes)
-                base = file.filename.rsplit('.', 1)[0] if '.' in file.filename else file.filename
-                ext = comp.get("ext") or (file.filename.rsplit('.', 1)[-1] if '.' in file.filename else '')
-                upload_filename = f"{base}.{ext}" if ext else upload_filename
-            except Exception as e:
-                print(f"Image compress failed, will upload original: {e}")
+    cover_url = ''
+    if thumbnail:
+        try:
+            cover = await R2Client().upload_and_get_link(thumbnail, 'thumbnail.jpg')
+            cover_url = cover['url']
+        except Exception as error:
+            logger.warning('Could not upload media thumbnail (%s)', type(error).__name__)
+    return {"code": 200, "msg": "上传成功", "cover": cover_url, **source}
 
-        r2_client = R2Client()
-        link_info = await r2_client.upload_and_get_link(upload_bytes, upload_filename)
-        
-        url = link_info["url"]
-        if file.content_type.startswith('video/') and video_type in (1, 2):
-            url = playback_url(link_info["object_key"], url, allow_legacy_rewrite=False)
-        cover_url = None
-        # 如果是视频，自动生成封面
-        if file.content_type.startswith('video/'):
-            print(f"Video detected, generating thumbnail...")
-            thumbnail_bytes = generate_video_thumbnail(file_bytes, file.filename)
-            if thumbnail_bytes:
-                print(f"Thumbnail generated successfully, uploading...")
-                thumbnail_filename = f"thumb_{file.filename.rsplit('.', 1)[0]}.jpg"
-                cover_info = await r2_client.upload_and_get_link(thumbnail_bytes, thumbnail_filename)
-                cover_url = cover_info["url"]
-                print(f"Thumbnail uploaded: {cover_url}")
-            else:
-                print(f"Thumbnail generation failed or moviepy not available")
-        
-        return {
-            "code": 200,
-            "msg": "上传成功",
-            "url": url,
-            "cover": cover_url
-        }
-    except Exception as e:
-        return {"code": 500, "msg": f"上传失败: {str(e)}"}
+
+@router.get("/admin/api/preview_private_media")
+async def preview_private_media(request: Request, id: int, db: AsyncSession = Depends(get_db)):
+    from routers.auth import require_login
+    require_login(request, db)
+    media = (await db.execute(select(models.Media).where(models.Media.id == id))).scalar_one_or_none()
+    if not media or not media.private_storage or not media.object_key:
+        raise HTTPException(status_code=404, detail="私有视频不存在")
+    try:
+        url = PrivateMediaR2Client().preview_url(media.object_key)
+    except Exception as error:
+        logger.warning('Could not sign admin media preview (%s)', type(error).__name__)
+        raise HTTPException(status_code=503, detail="私有视频预览暂不可用") from None
+    return RedirectResponse(url, headers={'Cache-Control': 'private, no-store'})
+
 
 @router.post("/admin/api/add_media")
 async def add_media(
     request: Request,
     url: str = Body(""),
+    upload_token: str = Body(None),
     cover: str = Body(""),
     user_id: int = Body(0),
     is_vip: bool = Body(False),
     is_video: bool = Body(False),
-    video_type: int = Body(0),
+    video_type: int = Body(0, ge=0, le=2),
     db: AsyncSession = Depends(get_db),
     _user=Depends(lambda: None)
 ):
     from routers.auth import require_login
-    _user = require_login(request, db)
+    admin = require_login(request, db)
     new_media = models.Media(
         user_id=user_id,
         cover=cover,
@@ -195,7 +215,17 @@ async def add_media(
         is_video=is_video,
         video_type=video_type
     )
-    _store_media_source(new_media, url)
+    if video_type in (1, 2) and not is_video:
+        return {"code": 400, "msg": "通话和直播素材必须使用视频文件"}
+    if new_media.uses_managed_playback or upload_token:
+        key = _private_upload_key(upload_token, video_type, admin) if upload_token else None
+        if not new_media.uses_managed_playback or url or not key:
+            return {"code": 400, "msg": "请按所选类型重新上传私有视频"}
+        new_media.object_key = key
+        new_media.url = ''
+        new_media.private_storage = True
+    else:
+        _store_media_source(new_media, url)
     db.add(new_media)
     await db.commit()
     await db.refresh(new_media)
@@ -219,21 +249,34 @@ async def update_media(
     id: int = Body(...),
     user_id: int = Body(None),
     url: str = Body(None),
+    upload_token: str = Body(None),
     cover: str = Body(None),
-    is_vip: bool = Body(False),
+    is_vip: bool = Body(None),
     is_video: bool = Body(None),
-    video_type: int = Body(None),
+    video_type: int = Body(None, ge=0, le=2),
     db: AsyncSession = Depends(get_db),
     _user=Depends(lambda: None)
 ):
     from routers.auth import require_login
-    _user = require_login(request, db)
+    admin = require_login(request, db)
     stmt = select(models.Media).where(models.Media.id == id)
     result = await db.execute(stmt)
     media = result.scalar_one_or_none()
     if not media:
         return {"code": 404, "msg": "媒体不存在"}
 
+    target_is_video = media.is_video if is_video is None else is_video
+    target_type = media.video_type if video_type is None else video_type
+    if target_type in (1, 2) and not target_is_video:
+        return {"code": 400, "msg": "通话和直播素材必须使用视频文件"}
+    target_private = target_is_video and target_type in (1, 2)
+    key = _private_upload_key(upload_token, target_type, admin) if upload_token else None
+    if upload_token and (not target_private or url or not key):
+        return {"code": 400, "msg": "请按所选类型重新上传私有视频"}
+    if target_private and not key and (url or not media.uses_managed_playback):
+        return {"code": 400, "msg": "请先上传私有视频"}
+    if media.private_storage and not target_private and not url:
+        return {"code": 400, "msg": "请上传新文件后再更改素材类别"}
     previous_url = media.resolved_url if media.object_key else (media.url or "")
     if cover is not None and cover != "":
         media.cover = cover
@@ -245,9 +288,14 @@ async def update_media(
         media.is_video = is_video
     if video_type is not None:
         media.video_type = video_type
-    if url:
+    if key:
+        media.object_key = key
+        media.url = ''
+        media.private_storage = True
+    elif url:
+        media.private_storage = False
         _store_media_source(media, url)
-    elif not media.object_key or not media.uses_managed_playback:
+    elif not media.private_storage and (not media.object_key or not media.uses_managed_playback):
         _store_media_source(media, previous_url)
 
     await db.commit()

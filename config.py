@@ -39,6 +39,10 @@ R2_ACCOUNT_ID = get_env('R2_ACCOUNT_ID')
 R2_BUCKET_NAME = get_env('R2_BUCKET_NAME')
 R2_ENDPOINT = get_env('R2_ENDPOINT')
 R2_PUBLIC_DOMAIN = get_env('R2_PUBLIC_DOMAIN')
+# Separate, bucket-scoped credentials for the local admin.
+PRIVATE_UPLOAD_R2_BUCKET = os.getenv('PRIVATE_UPLOAD_R2_BUCKET', 'chatstar-private').strip()
+PRIVATE_UPLOAD_R2_ACCESS_KEY = os.getenv('PRIVATE_UPLOAD_R2_ACCESS_KEY', '').strip()
+PRIVATE_UPLOAD_R2_SECRET_KEY = os.getenv('PRIVATE_UPLOAD_R2_SECRET_KEY', '').strip()
 # Only simulated playback is switched; general R2 uploads keep their existing origin.
 MEDIA_PLAYBACK_BASE_URL = os.getenv('MEDIA_PLAYBACK_BASE_URL', '').strip() or R2_PUBLIC_DOMAIN
 MEDIA_LEGACY_BASE_URLS = tuple(

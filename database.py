@@ -52,9 +52,13 @@ def _upgrade_media_playback(sync_conn):
     from sqlalchemy import inspect, text
 
     columns = {column['name'] for column in inspect(sync_conn).get_columns('app_medias')}
-    if 'object_key' not in columns:
-        guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
-        sync_conn.execute(text(f'ALTER TABLE app_medias ADD COLUMN{guard} object_key VARCHAR'))
+    guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+    for name, definition in {
+        'object_key': 'VARCHAR',
+        'private_storage': 'BOOLEAN NOT NULL DEFAULT FALSE',
+    }.items():
+        if name not in columns:
+            sync_conn.execute(text(f'ALTER TABLE app_medias ADD COLUMN{guard} {name} {definition}'))
 
 
 async def init_db_tables():

@@ -100,6 +100,7 @@
                                 data-user_id="{{ item.user_id }}"
                                 data-cover="{{ item.resolved_cover }}"
                                 data-url="{{ item.resolved_url }}"
+                                data-private_storage="{{ item.private_storage|tojson }}"
                                 data-is_video="{{ item.is_video }}"
                                 data-is_vip="{{ item.is_vip }}"
                                 data-video_type="{{ item.video_type or 0 }}">
@@ -145,7 +146,6 @@
                         <div class="col-md-6">
                             <label>媒体</label>
                             <input type="file" name="media_file" class="form-control" accept="image/*,video/*">
-                            <input type="hidden" name="media" id="addMediaUrl">
                             <input type="hidden" name="cover" id="addMediaCover">
                             <div id="addMediaPreview" class="mt-2"></div>
                         </div>
@@ -198,7 +198,6 @@
                         <div class="col-md-6">
                             <label>媒体</label>
                             <input type="file" name="media_file" class="form-control" accept="image/*,video/*">
-                            <input type="hidden" name="media" id="editMediaUrl">
                             <input type="hidden" name="cover" id="editMediaCover">
                             <div id="editMediaPreview" class="mt-2"></div>
                         </div>
@@ -238,23 +237,34 @@ setupModalEnter('editMediaModal', 'submitEditMedia');
 
 let currentEditMediaData = null;
 
+function showMediaPreview(selector, url, isVideo) {
+    const preview = $(selector).empty();
+    if (!url) return;
+    const media = isVideo ? $('<video controls preload="none">') : $('<img alt="素材预览">');
+    media.attr('src', url).css({width: 160, height: 160, objectFit: 'contain'});
+    preview.append(media);
+}
+
+for (const name of ['add', 'edit']) {
+    $('#' + name + 'MediaModal').on('hidden.bs.modal', function() {
+        document.getElementById(name + 'MediaForm').reset();
+        $('#' + name + 'MediaPreview').empty();
+    });
+}
+
 function openeditMediaModal(data) {
     currentEditMediaData = data;
     const modal = new bootstrap.Modal(document.getElementById('editMediaModal'));
     const form = $('#editMediaForm');
     form.find('[name=id]').val(data.id);
     form.find('[name=user_id]').val(data.user_id);
-    form.find('[name=media]').val(data.url);
     form.find('[name=cover]').val(data.cover || '');
     form.find('[name=is_vip][value=' + (data.is_vip ? 'true' : 'false') + ']').prop('checked', true);
     form.find('[name=video_type]').val(String(data.video_type || 0));
-    if (data.is_video) {
-        $('#editMediaPreview').html('<video src="' + data.url + '" style="width:160px;height:160px;object-fit:contain;" controls></video>');
-    } else if (data.cover || data.url) {
-        $('#editMediaPreview').html('<img src="' + (data.cover || data.url) + '" style="width:160px;height:160px;object-fit:contain;">');
-    } else {
-        $('#editMediaPreview').html('');
-    }
+    const source = data.private_storage
+        ? '/admin/api/preview_private_media?id=' + encodeURIComponent(data.id)
+        : (data.is_video ? data.url : (data.cover || data.url));
+    showMediaPreview('#editMediaPreview', source, data.is_video);
     modal.show();
 }
 
@@ -262,7 +272,7 @@ $(document).on('click', '.edit-media-btn', function() {
     const b = $(this);
     openeditMediaModal({
         id: b.data('id'), user_id: b.data('user_id'), cover: b.data('cover'),
-        url: b.data('url'),
+        url: b.data('url'), private_storage: b.data('private_storage') === true,
         is_video: b.data('is_video') === true || b.data('is_video') === 'True' || b.data('is_video') === 'true',
         is_vip: b.data('is_vip') === true || b.data('is_vip') === 'True' || b.data('is_vip') === 'true',
         video_type: Number(b.data('video_type')) || 0
@@ -277,79 +287,75 @@ $(document).on('click', '.delete-media-btn', function() {
     });
 });
 
-async function uploadMedia(fileInput, previewId, urlInputId, coverInputId) {
-    const file = fileInput.files[0];
-    if (!file) return null;
-    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) { showToast('请选择图片或视频文件', 'warning'); return null; }
+async function uploadMedia(file, videoType, previewId) {
     const formData = new FormData();
     formData.append('file', file);
     $(previewId).html('<div class="spinner-border text-primary spinner-border-sm" role="status"></div>');
-    fileInput.disabled = true;
     try {
-        const videoType = Number($(fileInput.form).find('[name=video_type]').val()) || 0;
         const res = await fetch('/admin/api/upload_media?video_type=' + videoType, {method: 'POST', body: formData});
         const data = await res.json();
-        if (res.ok && data.code === 200) {
-            if (file.type.startsWith('video/')) {
-                $(previewId).html('<video src="' + data.url + '" style="width:160px;height:160px;object-fit:contain;" controls></video>');
-            } else {
-                $(previewId).html('<img src="' + data.url + '" style="width:160px;height:160px;object-fit:contain;">');
+        if (res.ok && data.code === 200 && (data.url || data.upload_token)) {
+            const localUrl = data.upload_token ? URL.createObjectURL(file) : null;
+            showMediaPreview(previewId, localUrl || data.url, file.type.startsWith('video/'));
+            if (localUrl) {
+                $(previewId).closest('.modal').one('hidden.bs.modal', function() { URL.revokeObjectURL(localUrl); });
             }
-            $(urlInputId).val(data.url);
-            if (coverInputId) $(coverInputId).val(data.cover || '');
-            fileInput.disabled = false;
-            return data.url;
-        } else {
-            showToast(data.msg || '上传失败', 'error');
-            $(previewId).html('');
-            fileInput.disabled = false;
-            return null;
+            return data;
         }
+        showToast(data.msg || data.detail || '上传失败', 'error');
     } catch (e) {
-        console.error(e);
         showToast('上传失败', 'error');
-        $(previewId).html('');
+    }
+    $(previewId).empty();
+    return null;
+}
+
+async function saveMedia(button, mode) {
+    if (button.disabled) return;
+    const editing = mode === 'edit';
+    const form = $('#' + mode + 'MediaForm');
+    const fileInput = form.find('[name=media_file]')[0];
+    const file = fileInput.files[0];
+    const userId = Number(form.find('[name=user_id]').val());
+    if (!userId) { showToast('请填写用户ID', 'warning'); return; }
+    if (!editing && !file) { showToast('请选择图片或视频文件', 'warning'); return; }
+    if (file && !file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+        showToast('请选择图片或视频文件', 'warning');
+        return;
+    }
+    const videoType = Number(form.find('[name=video_type]').val()) || 0;
+    const body = {
+        user_id: userId,
+        cover: form.find('[name=cover]').val(),
+        is_video: file ? file.type.startsWith('video/') : currentEditMediaData.is_video,
+        video_type: videoType,
+        is_vip: form.find('[name=is_vip]:checked').val() === 'true'
+    };
+    if (editing) body.id = Number(form.find('[name=id]').val());
+    button.disabled = true;
+    fileInput.disabled = true;
+    try {
+        if (file) {
+            const uploaded = await uploadMedia(file, videoType, '#' + mode + 'MediaPreview');
+            if (!uploaded) return;
+            body.url = uploaded.url;
+            body.upload_token = uploaded.upload_token;
+            if (uploaded.cover) body.cover = uploaded.cover;
+        }
+        await apiRequest(editing ? '/admin/api/update_media' : '/admin/api/add_media', editing ? 'PUT' : 'POST', body, {
+            onSuccess: function() {
+                bootstrap.Modal.getInstance(document.getElementById(mode + 'MediaModal'))?.hide();
+                setTimeout(function() { location.reload(); }, 800);
+            }
+        });
+    } finally {
+        button.disabled = false;
         fileInput.disabled = false;
-        return null;
     }
 }
 
-$('#submitAddMedia').click(async function() {
-    const form = $('#addMediaForm');
-    const fileInput = form.find('[name=media_file]')[0];
-    if (fileInput.files.length > 0 && !form.find('[name=media]').val()) {
-        const mediaUrl = await uploadMedia(fileInput, '#addMediaPreview', '#addMediaUrl', '#addMediaCover');
-        if (!mediaUrl) return;
-    }
-    const user_id = Number(form.find('[name=user_id]').val());
-    if (!user_id) { showToast('请填写用户ID', 'warning'); return; }
-    apiRequest('/admin/api/add_media', 'POST', {
-        user_id, url: form.find('[name=media]').val(),
-        cover: form.find('[name=cover]').val(),
-        is_video: fileInput.files.length > 0 ? fileInput.files[0].type.startsWith('video/') : false,
-        video_type: Number(form.find('[name=video_type]').val()) || 0,
-        is_vip: form.find('[name=is_vip]:checked').val() === 'true'
-    }, {onSuccess: function(){ bootstrap.Modal.getInstance(document.getElementById('addMediaModal'))?.hide(); setTimeout(function(){ location.reload(); }, 800); }});
-});
-
-$('#submitEditMedia').click(async function() {
-    const form = $('#editMediaForm');
-    const fileInput = form.find('[name=media_file]')[0];
-    if (fileInput.files.length > 0) {
-        const mediaUrl = await uploadMedia(fileInput, '#editMediaPreview', '#editMediaUrl', '#editMediaCover');
-        if (!mediaUrl) return;
-    }
-    const user_id = Number(form.find('[name=user_id]').val());
-    if (!user_id) { showToast('请填写用户ID', 'warning'); return; }
-    apiRequest('/admin/api/update_media', 'PUT', {
-        id: Number(form.find('[name=id]').val()), user_id,
-        url: fileInput.files.length > 0 ? form.find('[name=media]').val() : null,
-        cover: form.find('[name=cover]').val(),
-        is_video: fileInput.files.length > 0 ? fileInput.files[0].type.startsWith('video/') : currentEditMediaData.is_video,
-        video_type: Number(form.find('[name=video_type]').val()) || 0,
-        is_vip: form.find('[name=is_vip]:checked').val() === 'true'
-    }, {onSuccess: function(){ bootstrap.Modal.getInstance(document.getElementById('editMediaModal'))?.hide(); setTimeout(function(){ location.reload(); }, 800); }});
-});
+$('#submitAddMedia').click(function() { saveMedia(this, 'add'); });
+$('#submitEditMedia').click(function() { saveMedia(this, 'edit'); });
 </script>
 
 {% endblock %}

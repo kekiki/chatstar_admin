@@ -1,5 +1,11 @@
 
+import re
 import uuid
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import config as settings
+
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -101,3 +107,38 @@ class R2Client:
             "url": public_url,
             "object_key": object_key
         }
+
+
+class PrivateMediaR2Client:
+    def __init__(self):
+        self.bucket = settings.PRIVATE_UPLOAD_R2_BUCKET
+        access_key = settings.PRIVATE_UPLOAD_R2_ACCESS_KEY
+        secret_key = settings.PRIVATE_UPLOAD_R2_SECRET_KEY
+        if not self.bucket or self.bucket == settings.R2_BUCKET_NAME or not access_key or not secret_key:
+            raise ValueError('Private media requires a separate R2 bucket and credentials')
+        endpoint = urlsplit(settings.R2_ENDPOINT)
+        if (endpoint.scheme != 'https' or not endpoint.hostname
+                or not endpoint.hostname.endswith('.r2.cloudflarestorage.com')
+                or endpoint.netloc != endpoint.hostname or endpoint.path not in ('', '/')
+                or endpoint.query or endpoint.fragment):
+            raise ValueError('Private media requires an HTTPS R2 S3 API endpoint')
+        self.client = boto3.client(
+            's3', endpoint_url=settings.R2_ENDPOINT, region_name='auto',
+            aws_access_key_id=access_key, aws_secret_access_key=secret_key,
+            config=Config(signature_version='s3v4', s3={'addressing_style': 'path'},
+                          request_checksum_calculation='when_required'),
+        )
+
+    def upload_video(self, file, filename, content_type):
+        suffix = Path(filename or '').suffix.lower()
+        if not re.fullmatch(r'\.[a-z0-9]{1,10}', suffix):
+            suffix = '.bin'
+        key = f'uploads/{uuid.uuid4()}{suffix}'
+        file.seek(0)
+        self.client.upload_fileobj(file, self.bucket, key, ExtraArgs={'ContentType': content_type})
+        return key
+
+    def preview_url(self, key):
+        return self.client.generate_presigned_url(
+            'get_object', Params={'Bucket': self.bucket, 'Key': key}, ExpiresIn=900, HttpMethod='GET',
+        )

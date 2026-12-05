@@ -1,7 +1,7 @@
 """
 Media database model.
 """
-from sqlalchemy import Column, Integer, String, Boolean, DateTime
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, false
 from database import Base
 import datetime
 from media_playback import playback_url, public_asset_url
@@ -15,6 +15,7 @@ class Media(Base):
     cover = Column(String, default="")
     url = Column(String, default="")
     object_key = Column(String, nullable=True)
+    private_storage = Column(Boolean, nullable=False, default=False, server_default=false())
     is_vip = Column(Boolean, default=False)
     is_video = Column(Boolean, default=False)
     video_type = Column(Integer, index=True, default=0) # 0: 普通视频, 1: 通话视频, 2: 直播视频
@@ -26,6 +27,8 @@ class Media(Base):
 
     @property
     def resolved_url(self):
+        if self.private_storage:
+            return ""
         if self.object_key or self.uses_managed_playback:
             return playback_url(self.object_key, self.url, allow_legacy_rewrite=True)
         return public_asset_url(self.url) or ''

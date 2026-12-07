@@ -7,7 +7,7 @@ COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt \
     && useradd --create-home --uid 10001 app
 
-COPY auth.py config.py database.py image_utils.py main.py media_playback.py r2_client.py tools.py ./
+COPY auth.py cloudflare_access.py config.py database.py image_utils.py login_guard.py main.py media_playback.py r2_client.py tools.py ./
 COPY models/ ./models/
 COPY routers/ ./routers/
 COPY templates/ ./templates/

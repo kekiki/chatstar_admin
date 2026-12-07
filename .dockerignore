@@ -3,9 +3,11 @@
 !Dockerfile
 !requirements.txt
 !auth.py
+!cloudflare_access.py
 !config.py
 !database.py
 !image_utils.py
+!login_guard.py
 !main.py
 !media_playback.py
 !r2_client.py

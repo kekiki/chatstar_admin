@@ -32,27 +32,30 @@ deactivate
 
 ## Fly.io 部署与访问
 
-`chatstar-admin` 是独立的私有 Fly App，部署在新加坡（`sin`），单实例、单 worker，
-使用 `shared-cpu-1x / 256 MB`。空闲时停机，收到 Flycast 请求后自动启动。
-后台继续连接现有 PostgreSQL 和 R2，不需要另建数据库或挂载 Fly Volume。
+`chatstar-admin` 是独立的 Fly App，部署在新加坡（`sin`），使用单实例、单 worker、`shared-cpu-1x / 256 MB`。空闲时自动停机，访问时唤醒。后台继续连接现有 PostgreSQL 和 R2，不需要另建数据库或挂载 Fly Volume。
 
-在已登录对应 Fly 组织的电脑上运行（使用 Flycast 地址，不用 `.internal`，以便唤醒停机的机器）：
+正式入口：<https://admin.chatstarapp.xyz/login>。直接用后台账号和密码登录。Cloudflare 继续提供 DNS 和 HTTPS 代理，但 `ChatStar Admin` 的专用 Bypass 策略不会要求额外登录。源站拒绝以 `chatstar-admin.fly.dev` 为 Host 的后台请求。
+
+### 人员和后台账号
+
+需要创建或更新后台账号时，在本地激活 Python 环境后运行：
 
 ```bash
-flyctl proxy 18080:80 chatstar-admin.flycast -a chatstar-admin
+python init_admin.py --username <用户名>
+python init_admin.py --username <用户名> --rotate-password
 ```
 
-保持该终端运行，浏览器打开 <http://127.0.0.1:18080/login>，使用已有的后台账号登录。
-使用完毕可按 `Ctrl+C` 关闭本地代理。无需给后台分配公网 IP。
+脚本会提示输入密码；不要把密码写进命令、`.env` 或 Git。失败登录会记录来源地址，不记录用户名或密码。同一账号 5 次失败后冷却 5 分钟，并同时限制单来源和整个实例的登录请求频率。限流数据存放在单实例内存里，会随实例重启清空。
 
-从本目录发布更新：
+### 更新部署
 
 ```bash
 flyctl deploy --remote-only --ha=false --no-public-ips
 ```
 
-数据库、R2 凭据和独立的后台 `SECRET_KEY` 通过 Fly Secrets 注入；不要把 `.env` 加到镜像或提交到 Git。
-如果代表性的视频上传或订单导出遇到内存不足，将 `fly.toml` 中的 `memory` 改成 `512mb` 后重新部署即可。
+`--no-public-ips` 阻止自动分配额外的 IP，不移除为此域名配置的现有共享 IPv4。`fly.toml` 当前用 `CF_ACCESS_REQUIRED=0` 关闭源站的 Access 令牌验证；HTTPS、安全 Cookie、后端认证和登录限流保持开启。不要在 Bypass 仍生效时回滚到未加强登录保护的版本。若恢复 Access，先启用源站令牌验证，再从 `ChatStar Admin` 应用移除专用 Bypass 策略。Fly Secrets 注入数据库、R2 凭据和独立的后台 `SECRET_KEY`；不要把 `.env` 放进镜像。
+
+保留 Cloudflare 的代理 A 记录及 Fly 的 `_acme-challenge.admin`、`_fly-ownership.admin` 验证记录。若代表性的视频上传或订单导出遇到内存不足，可将 `fly.toml` 的 `memory` 改为 `512mb` 后重新部署。
 
 ## 模拟通话 / 录播媒体
 

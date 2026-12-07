@@ -1,4 +1,5 @@
 import os
+from ipaddress import ip_network
 from dotenv import load_dotenv
 
 #develop
@@ -21,6 +22,18 @@ elif ENV_MODE == "production":
 
 # 数据库配置
 DATABASE_URL: str = get_env('DATABASE_URL')
+
+# Enable only after the Cloudflare Access app for this hostname exists.
+CF_ACCESS_REQUIRED = os.getenv('CF_ACCESS_REQUIRED', '0')
+if CF_ACCESS_REQUIRED not in ('0', '1'):
+    raise ValueError('CF_ACCESS_REQUIRED must be 0 or 1')
+CF_ACCESS_REQUIRED = CF_ACCESS_REQUIRED == '1'
+ADMIN_PUBLIC_HOST = os.getenv('ADMIN_PUBLIC_HOST', '')
+ADMIN_COOKIE_SECURE = ENV_MODE == 'production' or bool(ADMIN_PUBLIC_HOST)
+ADMIN_TRUST_FLY = os.getenv('ADMIN_TRUST_FLY') == '1'
+ADMIN_CLOUDFLARE_NETWORKS = tuple(
+    ip_network(network) for network in os.getenv('ADMIN_CLOUDFLARE_NETWORKS', '').split()
+)
 
 # JWT 认证配置
 SECRET_KEY: str = get_env('SECRET_KEY')

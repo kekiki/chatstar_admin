@@ -1,10 +1,12 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
-from fastapi.middleware.cors import CORSMiddleware
-from config import APP_TITLE, APP_HOST, APP_PORT
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import PlainTextResponse, RedirectResponse
+from urllib.parse import urlsplit
+from cloudflare_access import AccessVerifier, CloudflareAccessMiddleware
+from config import ADMIN_PUBLIC_HOST, APP_TITLE, APP_HOST, APP_PORT, CF_ACCESS_REQUIRED, get_env
 from routers import auth_router, dashboard_router, user_router, user_report_router, anchor_router, order_router, app_list_router, app_review_router, product_router, gift_router, media_router, task_router, app_config_router
 from routers import black_white_router
+from routers.auth import require_login
 from routers.host_settlement import router as host_settlement_router
 
 @asynccontextmanager
@@ -13,32 +15,44 @@ async def lifespan(app: FastAPI):
     await init_db_tables()
     yield
 
-app = FastAPI(title=APP_TITLE, lifespan=lifespan)
+app = FastAPI(title=APP_TITLE, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # 生产替换为你的前端域名
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
-# 注册路由
+@app.middleware('http')
+async def secure_admin_requests(request: Request, call_next):
+    if ADMIN_PUBLIC_HOST and not (request.method == 'GET' and request.url.path == '/health'):
+        if request.headers.getlist('host') != [ADMIN_PUBLIC_HOST]:
+            return PlainTextResponse('Forbidden', 403, headers={'Cache-Control': 'no-store'})
+        if request.method not in {'GET', 'HEAD', 'OPTIONS'}:
+            try:
+                source = urlsplit(request.headers.get('origin') or request.headers.get('referer', ''))
+                valid_origin = source.scheme == 'https' and source.netloc == ADMIN_PUBLIC_HOST
+            except ValueError:
+                valid_origin = False
+            if not valid_origin:
+                return PlainTextResponse('Forbidden', 403, headers={'Cache-Control': 'no-store'})
+    response = await call_next(request)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+if CF_ACCESS_REQUIRED:
+    verifier = AccessVerifier(get_env('CF_ACCESS_TEAM_DOMAIN'), get_env('CF_ACCESS_AUD'))
+    app.add_middleware(CloudflareAccessMiddleware, verifier=verifier, public_host=ADMIN_PUBLIC_HOST)
+
+
+@app.get('/health', include_in_schema=False)
+async def health():
+    return PlainTextResponse('ok')
+
+
 app.include_router(auth_router)
-app.include_router(dashboard_router)
-app.include_router(user_router)
-app.include_router(black_white_router)
-app.include_router(user_report_router)
-app.include_router(anchor_router)
-app.include_router(host_settlement_router)
-app.include_router(order_router)
-app.include_router(app_list_router)
-app.include_router(app_review_router)
-app.include_router(product_router)
-app.include_router(gift_router)
-app.include_router(media_router)
-app.include_router(task_router)
-app.include_router(app_config_router)
+for route_group in (
+    dashboard_router, user_router, user_report_router, anchor_router, host_settlement_router,
+    order_router, app_list_router, app_review_router, product_router, gift_router, media_router,
+    task_router, app_config_router, black_white_router,
+):
+    app.include_router(route_group, dependencies=[Depends(require_login)])
 
 # 首页自动跳转看板
 @app.get("/admin")

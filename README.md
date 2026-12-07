@@ -30,6 +30,30 @@ python -m pip install -r requirements.txt
 deactivate
 ```
 
+## Fly.io 部署与访问
+
+`chatstar-admin` 是独立的私有 Fly App，部署在新加坡（`sin`），单实例、单 worker，
+使用 `shared-cpu-1x / 256 MB`。空闲时停机，收到 Flycast 请求后自动启动。
+后台继续连接现有 PostgreSQL 和 R2，不需要另建数据库或挂载 Fly Volume。
+
+在已登录对应 Fly 组织的电脑上运行（使用 Flycast 地址，不用 `.internal`，以便唤醒停机的机器）：
+
+```bash
+flyctl proxy 18080:80 chatstar-admin.flycast -a chatstar-admin
+```
+
+保持该终端运行，浏览器打开 <http://127.0.0.1:18080/login>，使用已有的后台账号登录。
+使用完毕可按 `Ctrl+C` 关闭本地代理。无需给后台分配公网 IP。
+
+从本目录发布更新：
+
+```bash
+flyctl deploy --remote-only --ha=false --no-public-ips
+```
+
+数据库、R2 凭据和独立的后台 `SECRET_KEY` 通过 Fly Secrets 注入；不要把 `.env` 加到镜像或提交到 Git。
+如果代表性的视频上传或订单导出遇到内存不足，将 `fly.toml` 中的 `memory` 改成 `512mb` 后重新部署即可。
+
 ## 模拟通话 / 录播媒体
 
 域名配置 `R2_PUBLIC_DOMAIN`、`MEDIA_PLAYBACK_BASE_URL`、`MEDIA_LEGACY_BASE_URLS` 与 API 保持一致。管理后台只对配置所管理的通话/录播视频保存 R2 对象键，列表和预览仍使用完整 URL。先部署支持对象键的 API 再部署后台；存量回填由 API 仓库的脚本另行执行，不会随后台启动修改数据。普通媒体、封面和头像会在显示时解析到当前 `R2_PUBLIC_DOMAIN`；无需批量改写这些旧链接。

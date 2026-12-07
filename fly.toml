@@ -1,0 +1,27 @@
+app = "chatstar-admin"
+primary_region = "sin"
+
+[build]
+dockerfile = "Dockerfile"
+
+[env]
+ENV_MODE = "production"
+
+# Private Flycast over WireGuard; do not allocate public IP addresses.
+[http_service]
+internal_port = 8080
+force_https = false
+auto_stop_machines = "stop"
+auto_start_machines = true
+min_machines_running = 0
+
+[[http_service.checks]]
+grace_period = "45s"
+interval = "30s"
+method = "GET"
+path = "/login"
+timeout = "5s"
+
+[[vm]]
+size = "shared-cpu-1x"
+memory = "256mb"

@@ -1,0 +1,22 @@
+# Only send the application files used by the Dockerfile to the remote builder.
+**
+!Dockerfile
+!requirements.txt
+!auth.py
+!config.py
+!database.py
+!image_utils.py
+!main.py
+!media_playback.py
+!r2_client.py
+!tools.py
+!models/
+!models/**
+!routers/
+!routers/**
+!templates/
+!templates/**
+**/__pycache__/
+**/*.py[cod]
+**/.DS_Store
+**/.env*

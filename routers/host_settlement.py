@@ -138,18 +138,21 @@ async def configure(request: Request, admin: Admin, db: DB, csrf: str = Form(...
 
 
 async def new_host_identity(db, account_id, app):
+    # review() holds the settlement config lock, serializing allocations in the
+    # nine-digit range. Legacy app_users tables lack a unique user_id constraint.
     # No login credentials, original nickname/avatar, wallet, or social history are copied.
     for _ in range(12):
         uid = 100_000_000 + randbelow(900_000_000)
-        if await row(db, 'SELECT 1 FROM host_applications WHERE host_user_id = :uid', uid=uid):
-            continue  # Also reserve IDs deleted after a final payout.
         created = await row(db, '''INSERT INTO app_users (user_id, package_name, nickname, country, created_time,
             birthday, age, gender, language_name, language_code, is_anchor, is_real, is_review,
             balance, total, call_card_num, match_card_num, chat_card_num, follow_count, fans_count, like_count,
             call_price, is_reward_received)
             SELECT :uid, package_name, :nickname, :country, :created, birthday, age, gender, language_name,
             language_code, TRUE, TRUE, FALSE, 0, 0, 0, 0, 0, 0, 0, 0, 3600, TRUE
-            FROM app_users WHERE id = :id ON CONFLICT (user_id) DO NOTHING RETURNING id''',
+            FROM app_users WHERE id = :id
+                AND NOT EXISTS (SELECT 1 FROM app_users WHERE user_id = :uid)
+                AND NOT EXISTS (SELECT 1 FROM host_applications WHERE host_user_id = :uid)
+            RETURNING id''',
                             uid=uid, nickname=f'Host {uid}', country=app['country'][:64],
                             created=int(datetime.now(timezone.utc).timestamp()), id=account_id)
         if created:

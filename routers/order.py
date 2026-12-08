@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Request, Depends, Query, Body
+from fastapi import APIRouter, Request, Depends, Query, Body, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, or_
+from sqlalchemy import String, cast, select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from tools import get_page_params, paginate_query
@@ -10,6 +10,8 @@ import io
 import time
 import datetime
 from urllib.parse import quote
+from uuid import uuid4
+from models.message import SYSTEM_USER_ID
 from models.transaction import Transaction, ASSET_DIAMOND, ASSET_VIP, TRANSACTION_PURCHASE
 
 router = APIRouter()
@@ -25,6 +27,20 @@ def datetime_format(timestamp):
         return str(timestamp)
 
 templates.env.filters["datetime_format"] = datetime_format
+
+def _filter_orders(query, keyword: str, status: int):
+    if keyword:
+        pattern = f"%{keyword}%"
+        query = query.where(or_(
+            cast(models.PayOrder.id, String).like(pattern),
+            cast(models.PayOrder.user_id, String).like(pattern),
+            models.PayOrder.order_no.like(pattern),
+            models.PayOrder.transaction_no.like(pattern),
+            models.PayOrder.google_order_id.like(pattern),
+        ))
+    if status in (0, 1, 2, 3):
+        query = query.where(models.PayOrder.order_status == status)
+    return query
 
 @router.get("/admin/order", response_class=HTMLResponse)
 async def order_list(
@@ -44,16 +60,7 @@ async def order_list(
         models.PayOrder.id.desc(),
     )
 
-    if keyword:
-        q = q.where(
-            or_(
-                models.PayOrder.id.like(f"%{keyword}%"),
-                models.PayOrder.user_id.like(f"%{keyword}%"),
-                models.PayOrder.order_no.like(f"%{keyword}%")
-            )
-        )
-    if status in (0, 1, 2, 3):
-        q = q.where(models.PayOrder.order_status == status)
+    q = _filter_orders(q, keyword, status)
 
     page_data = await paginate_query(db, q, offset, page_size)
 
@@ -64,11 +71,11 @@ async def order_list(
         if getattr(app, "package_name", None)
     }
 
-    product_result = await db.execute(select(models.Product))
+    product_result = await db.execute(select(models.Product).order_by(models.Product.id))
     product_price_map = {}
     for product in product_result.scalars().all():
         if getattr(product, "package_name", None) and getattr(product, "sku", None):
-            product_price_map[(product.package_name, product.sku)] = product.currency_price
+            product_price_map[(product.package_name, product.sku, product.type)] = product.currency_price
 
     return templates.TemplateResponse(request, "order_list.html", {
         "request": request,
@@ -91,16 +98,7 @@ async def export_order(
     from routers.auth import require_login
     _user = require_login(request, db)
     q = select(models.PayOrder)
-    if keyword:
-        q = q.where(
-            or_(
-                models.PayOrder.id.like(f"%{keyword}%"),
-                models.PayOrder.user_id.like(f"%{keyword}%"),
-                models.PayOrder.order_no.like(f"%{keyword}%")
-            )
-        )
-    if status in (0, 1, 2, 3):
-        q = q.where(models.PayOrder.order_status == status)
+    q = _filter_orders(q, keyword, status)
     result = await db.execute(q)
     order_list = result.scalars().all()
 
@@ -131,40 +129,62 @@ async def export_order(
         }
     )
 
-async def _grant_order_assets(db: AsyncSession, order):
-    if not order.user_id:
-        return
-    user_stmt = select(models.AppUser).where(
-        models.AppUser.user_id == order.user_id,
-        models.AppUser.package_name == order.package_name,
+async def _grant_order_assets(db: AsyncSession, order: models.PayOrder, now: int):
+    if not order.user_id or not order.package_name:
+        raise HTTPException(409, "订单缺少用户或应用信息，无法补单")
+
+    product = await db.scalar(
+        select(models.Product)
+        .where(
+            models.Product.package_name == order.package_name,
+            models.Product.sku == order.sku,
+            models.Product.type == order.type,
+        )
+        # Same SKU can be shared across types. Match the app API's legacy
+        # duplicate handling for rows that share the same package/SKU/type.
+        .order_by(models.Product.id.desc())
+        .limit(1)
     )
-    user_result = await db.execute(user_stmt)
-    user = user_result.scalar_one_or_none()
-    if not user:
-        return
-    product_stmt = select(models.Product).where(
-        models.Product.package_name == order.package_name,
-        models.Product.sku == order.sku,
+    if product is None:
+        raise HTTPException(409, "未找到匹配订单应用、SKU 和类型的商品，无法补单")
+
+    user = await db.scalar(
+        select(models.AppUser)
+        .where(models.AppUser.user_id == order.user_id, models.AppUser.package_name == order.package_name)
+        .with_for_update()
     )
-    product_result = await db.execute(product_stmt)
-    product = product_result.scalar_one_or_none()
-    if not product:
-        return
-    now = int(time.time())
+    if user is None:
+        raise HTTPException(409, "未找到订单所属应用下的用户，无法补单")
+
     if order.type in (0, 1):
-        diamonds = (product.diamonds or 0) + (product.reward_diamonds or 0)
-        if diamonds:
-            user.balance = max(0, (user.balance or 0) + diamonds)
-            user.total = max(0, (user.total or 0) + diamonds)
+        amount = max(0, product.diamonds or 0) + max(0, product.reward_diamonds or 0)
+        if amount <= 0:
+            raise HTTPException(409, "商品未配置可发放的钻石，无法补单")
+        user.balance = max(0, (user.balance or 0) + amount)
+        user.total = max(0, (user.total or 0) + amount)
+        asset_type = ASSET_DIAMOND
+    elif order.type == 2:
+        amount = product.vip_days or 0
+        if amount <= 0:
+            raise HTTPException(409, "商品未配置有效的 VIP 天数，无法补单")
+        user.vip_expire_time = max(user.vip_expire_time or 0, now) + amount * 86400
+        asset_type = ASSET_VIP
+    else:
+        raise HTTPException(409, "订单商品类型不支持补单")
 
-            transaction = Transaction(user_id=order.user_id, amount=diamonds, asset_type=ASSET_DIAMOND, transaction_type=TRANSACTION_PURCHASE)
-            db.add(transaction)
-    elif order.type == 2 and product.vip_days:
-        base = user.vip_expire_time if user.vip_expire_time and user.vip_expire_time > now else now
-        user.vip_expire_time = base + product.vip_days * 86400
+    db.add(Transaction(user_id=user.user_id, amount=amount, asset_type=asset_type,
+                       transaction_type=TRANSACTION_PURCHASE))
+    if asset_type == ASSET_DIAMOND:
+        message = f"Recharge successful! {amount} diamonds have been credited to your account."
+    else:
+        message = f"Recharge successful! {amount} days of VIP have been credited to your account."
+    # The API delivers this row only after the grant and paid status commit.
+    db.add(models.ChatMessage(
+        msg_no=uuid4().hex, sender_id=SYSTEM_USER_ID, receiver_id=user.user_id,
+        msg_type="text", content=message, created_time=now,
+        replay_on_reconnect=True, refresh_assets_on_delivery=True,
+    ))
 
-        transaction = Transaction(user_id=order.user_id, amount=product.vip_days, asset_type=ASSET_VIP, transaction_type=TRANSACTION_PURCHASE)
-        db.add(transaction)
 
 @router.post("/admin/api/supplement_order")
 async def supplement_order(
@@ -175,17 +195,18 @@ async def supplement_order(
 ):
     from routers.auth import require_login
     _user = require_login(request, db)
-    stmt = select(models.PayOrder).where(models.PayOrder.id == id)
-    result = await db.execute(stmt)
-    order = result.scalar_one_or_none()
-    if not order:
-        return {"code": 404, "msg": "订单不存在"}
+    # Serialize retries and concurrent Google verification on the same order.
+    order = await db.scalar(select(models.PayOrder).where(models.PayOrder.id == id).with_for_update())
+    if order is None:
+        raise HTTPException(404, "订单不存在")
     if order.order_status == 1:
-        return {"code": 400, "msg": "订单已支付，无需补单"}
+        raise HTTPException(409, "订单已支付，无需补单")
     if order.order_status == 3:
-        return {"code": 400, "msg": "订单已退单，无法补单"}
+        raise HTTPException(409, "订单已退单，无法补单")
+
+    now = int(time.time())
+    await _grant_order_assets(db, order, now)
     order.order_status = 1
-    order.updated_time = int(time.time())
-    await _grant_order_assets(db, order)
+    order.updated_time = now
     await db.commit()
     return {"code": 200, "msg": "补单成功"}

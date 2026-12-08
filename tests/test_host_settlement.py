@@ -41,7 +41,7 @@ class HostSettlementAdminTest(unittest.TestCase):
                 CREATE TABLE host_agreements (version TEXT PRIMARY KEY, sha256 TEXT);
                 CREATE TABLE host_agreement_acceptances (account_id INTEGER, user_id INTEGER, version TEXT,
                     sha256 TEXT, accepted_at TIMESTAMP, PRIMARY KEY (account_id, user_id, version));
-                CREATE TABLE app_users (id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE, nickname TEXT,
+                CREATE TABLE app_users (id INTEGER PRIMARY KEY, user_id INTEGER, nickname TEXT,
                     is_review BOOLEAN, is_anchor BOOLEAN, is_real BOOLEAN, package_name TEXT, country TEXT,
                     created_time INTEGER, birthday INTEGER, age INTEGER, gender INTEGER, language_name TEXT,
                     language_code TEXT, balance INTEGER, total INTEGER, call_card_num INTEGER, match_card_num INTEGER,
@@ -155,6 +155,23 @@ class HostSettlementAdminTest(unittest.TestCase):
                 'SELECT status, reviewed_by, user_id, host_user_id FROM host_applications').fetchone()
             self.assertEqual((status, reviewer, owner_uid), ('active', 'test-admin', 1234))
             self.assertEqual(users[1], (host_uid, f'Host {host_uid}', 1, 1, 0, 0))
+
+    def test_activation_skips_existing_and_reserved_ids_on_legacy_schema(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'v1', 'digest-v1', '2026-04-02')")
+            db.execute("UPDATE host_applications SET paypal_agreement_version = 'v1'")
+            db.execute('INSERT INTO app_users (id, user_id) VALUES (45, 100000001), (46, 100000001)')
+            db.execute("INSERT INTO host_applications (account_id, status, host_user_id) VALUES (34, 'exited', 100000002)")
+        with patch('routers.host_settlement.randbelow', side_effect=[1, 2, 3]):
+            result = self.client.post('/admin/host-settlement/applications/12', data={
+                'action': 'activate', 'csrf': self.csrf, 'paypal_email': 'paypal@example.org', 'verified': 'true',
+            })
+        self.assertEqual(result.status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT user_id FROM app_users ORDER BY id').fetchall(),
+                             [(1234,), (100000001,), (100000001,), (100000003,)])
+            self.assertEqual(db.execute('SELECT status, host_user_id FROM host_applications WHERE account_id = 12').fetchone(),
+                             ('active', 100000003))
 
     def test_initial_approval_does_not_create_a_host(self):
         with sqlite3.connect(self.path) as db:

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, Depends, Query, Body, UploadFile, File
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, or_, cast, String
+from sqlalchemy import select, or_, cast, String, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from tools import get_page_params, paginate_query
@@ -238,6 +238,9 @@ async def delete_anchor(
     anchor = result.scalar_one_or_none()
     if not anchor:
         return {"code": 404, "msg": "主播不存在"}
+    linked = await db.scalar(text('SELECT 1 FROM host_applications WHERE host_account_id = :id'), {'id': anchor.id})
+    if linked:
+        return {"code": 409, "msg": "请在主播招募与结算中结束合作，不能直接删除绑定主播号"}
     await db.delete(anchor)
     await db.commit()
     return {"code": 200, "msg": "删除成功"}

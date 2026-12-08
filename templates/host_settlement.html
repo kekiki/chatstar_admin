@@ -161,8 +161,12 @@
                     {% for r in records %}
                     <tr>
                         <td>
-                            <div class="fw-semibold">{{ r.user_id }}</div>
-                            <div class="text-body-secondary text-break">{{ r.nickname or '—' }}</div>
+                            <div class="small text-body-secondary">申请账号</div>
+                            <div class="fw-semibold">{{ r.user_id }} · {{ r.nickname or '—' }}</div>
+                            {% if r.host_user_id %}
+                            <div class="small text-primary-emphasis mt-2">独立主播号</div>
+                            <div class="fw-semibold">{{ r.host_user_id }} · {{ r.host_nickname or '—' }}</div>
+                            {% endif %}
                         </td>
                         <td>
                             <div class="settlement-detail">

@@ -7,9 +7,11 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 with patch.dict(os.environ, {
@@ -17,7 +19,7 @@ with patch.dict(os.environ, {
     **{f'R2_{name}': 'test' for name in ('ACCESS_KEY', 'SECRET_KEY', 'ACCOUNT_ID', 'BUCKET_NAME', 'ENDPOINT', 'PUBLIC_DOMAIN')},
 }):
     from auth import create_access_token
-    from routers.host_settlement import get_db, router
+    from routers.host_settlement import csrf_token, get_db, review, router
 
 
 class HostSettlementAdminTest(unittest.TestCase):
@@ -32,14 +34,19 @@ class HostSettlementAdminTest(unittest.TestCase):
                     UNIQUE (account_id, month));
                 CREATE TABLE host_applications (account_id INTEGER PRIMARY KEY, user_id INTEGER, country TEXT,
                     languages TEXT, contact_email TEXT, paypal_email TEXT, status TEXT, updated_at TIMESTAMP, reviewed_by TEXT,
-                    exit_requested_at TIMESTAMP, paypal_agreement_version TEXT);
+                    exit_requested_at TIMESTAMP, paypal_agreement_version TEXT,
+                    host_account_id INTEGER UNIQUE, host_user_id INTEGER UNIQUE);
                 CREATE TABLE host_settlement_config (id INTEGER PRIMARY KEY, recruiting BOOLEAN, diamonds_per_usd INT,
                     agreement_version TEXT);
                 CREATE TABLE host_agreements (version TEXT PRIMARY KEY, sha256 TEXT);
                 CREATE TABLE host_agreement_acceptances (account_id INTEGER, user_id INTEGER, version TEXT,
                     sha256 TEXT, accepted_at TIMESTAMP, PRIMARY KEY (account_id, user_id, version));
-                CREATE TABLE app_users (id INTEGER PRIMARY KEY, user_id INTEGER, nickname TEXT,
-                    is_review BOOLEAN, is_anchor BOOLEAN, is_real BOOLEAN);
+                CREATE TABLE app_users (id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE, nickname TEXT,
+                    is_review BOOLEAN, is_anchor BOOLEAN, is_real BOOLEAN, package_name TEXT, country TEXT,
+                    created_time INTEGER, birthday INTEGER, age INTEGER, gender INTEGER, language_name TEXT,
+                    language_code TEXT, balance INTEGER, total INTEGER, call_card_num INTEGER, match_card_num INTEGER,
+                    chat_card_num INTEGER, follow_count INTEGER, fans_count INTEGER, like_count INTEGER,
+                    call_price INTEGER, is_reward_received BOOLEAN);
                 CREATE TABLE host_earnings (id INTEGER PRIMARY KEY, account_id INTEGER, source_key TEXT UNIQUE,
                     kind TEXT, diamonds INTEGER, diamonds_per_usd INTEGER, usd_micros INTEGER,
                     recognized_at TIMESTAMP, reversal_of INTEGER UNIQUE, refund_reference TEXT);
@@ -47,9 +54,10 @@ class HostSettlementAdminTest(unittest.TestCase):
                     opened BOOLEAN NOT NULL, finished BOOLEAN NOT NULL);
                 INSERT INTO host_settlement_config VALUES (1, 1, 1000, 'v1');
                 INSERT INTO host_agreements VALUES ('v1', 'digest-v1');
-                INSERT INTO app_users VALUES (12, 1234, 'Host', 0, 0, 0);
+                INSERT INTO app_users (id, user_id, nickname, is_review, is_anchor, is_real, balance, follow_count)
+                    VALUES (12, 1234, 'Original User', 0, 0, 0, 500, 3);
                 INSERT INTO host_applications VALUES (12, 1234, 'Philippines', 'English', 'contact@example.org',
-                    'paypal@example.org', 'approved', '2026-04-01', NULL, NULL, NULL);
+                    'paypal@example.org', 'approved', '2026-04-01', NULL, NULL, NULL, NULL, NULL);
                 INSERT INTO host_payouts VALUES (1, 12, '2026-04', '2026-05-10', 1200, 'paypal@example.org',
                     'pending', NULL, NULL, NULL, NULL, 0);
                 INSERT INTO host_payouts VALUES (2, 12, '2026-05', '2026-06-10', 2000, 'paypal@example.org',
@@ -138,9 +146,25 @@ class HostSettlementAdminTest(unittest.TestCase):
         self.assertEqual(self.client.post(path, data=data | {'verified': 'false'}).status_code, 409)
         self.assertEqual(self.client.post(path, data=data | {'paypal_email': 'stale@example.org'}).status_code, 409)
         self.assertEqual(self.client.post(path, data=data).status_code, 303)
+        self.assertEqual(self.client.post(path, data=data).status_code, 303)
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute('SELECT is_anchor, is_real FROM app_users').fetchone(), (1, 1))
-            self.assertEqual(db.execute('SELECT status, reviewed_by FROM host_applications').fetchone(), ('active', 'test-admin'))
+            users = db.execute('SELECT user_id, nickname, is_anchor, is_real, balance, follow_count FROM app_users ORDER BY id').fetchall()
+            self.assertEqual(len(users), 2)
+            self.assertEqual(users[0], (1234, 'Original User', 0, 0, 500, 3))
+            status, reviewer, owner_uid, host_uid = db.execute(
+                'SELECT status, reviewed_by, user_id, host_user_id FROM host_applications').fetchone()
+            self.assertEqual((status, reviewer, owner_uid), ('active', 'test-admin', 1234))
+            self.assertEqual(users[1], (host_uid, f'Host {host_uid}', 1, 1, 0, 0))
+
+    def test_initial_approval_does_not_create_a_host(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE host_applications SET status = 'pending'")
+        path = '/admin/host-settlement/applications/12'
+        self.assertEqual(self.client.post(path, data={'action': 'approve', 'csrf': self.csrf}).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM app_users').fetchone(), (1,))
+            self.assertEqual(db.execute('SELECT status, host_account_id, host_user_id FROM host_applications').fetchone(),
+                             ('approved', None, None))
 
     def test_unpublished_agreement_blocks_recruitment_but_not_legacy_resume(self):
         path = '/admin/host-settlement'
@@ -209,6 +233,18 @@ class HostSettlementAdminTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM host_payouts').fetchone(), (2,))
             self.assertEqual(db.execute('SELECT status FROM host_applications').fetchone(), ('exited',))
 
+    def test_linked_host_final_statement_does_not_use_original_user_ledger(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO app_users (id,user_id,nickname,is_review,is_anchor,is_real) VALUES (45,100000045,'Independent',0,1,1)")
+            db.execute("UPDATE host_applications SET host_account_id=45,host_user_id=100000045,status='exiting',exit_requested_at='2026-05-09'")
+            db.execute("INSERT INTO host_earnings VALUES (2,45,'gift:2','gift',8000,1000,4000000,'2026-05-09',NULL,NULL)")
+        response = self.client.post('/admin/host-settlement/applications/12/exit',
+                                    data={'action':'finalize','csrf':self.csrf,'confirmed':'true'})
+        self.assertEqual(response.status_code, 303, response.text)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT account_id, gross_cents FROM host_payouts WHERE is_final').fetchall(), [(45,400)])
+            self.assertEqual(db.execute('SELECT is_anchor FROM app_users ORDER BY id').fetchall(), [(0,),(1,)])
+
     def test_subcent_final_balance_is_retained_for_review(self):
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE host_applications SET status = 'exiting', exit_requested_at = '2026-06-01'")
@@ -237,3 +273,54 @@ class HostSettlementAdminTest(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute('SELECT gross_cents, fee_cents, status FROM host_payouts WHERE id=1').fetchone(),
                              (1200, 80, 'paid'))
+
+
+@unittest.skipUnless(os.getenv('CHATSTAR_TEST_POSTGRES_DSN'), 'requires a dedicated PostgreSQL test database')
+class HostSettlementPostgresTest(unittest.IsolatedAsyncioTestCase):
+    async def test_linked_host_pause_waits_for_billing_wallet_lock(self):
+        dsn = os.environ['CHATSTAR_TEST_POSTGRES_DSN'].replace('postgresql://', 'postgresql+asyncpg://', 1)
+        schema = 'host_settlement_test_' + uuid4().hex
+        engine = create_async_engine(dsn, connect_args={'server_settings': {'search_path': schema}})
+        self.addAsyncCleanup(engine.dispose)
+        sessions = async_sessionmaker(engine)
+
+        async def drop_schema():
+            async with engine.begin() as db:
+                await db.execute(text(f'DROP SCHEMA IF EXISTS {schema} CASCADE'))
+
+        self.addAsyncCleanup(drop_schema)
+        async with engine.begin() as db:
+            for statement in (
+                f'CREATE SCHEMA {schema}',
+                'CREATE TABLE app_users (id INT PRIMARY KEY, user_id INT, is_anchor BOOL, is_review BOOL)',
+                '''CREATE TABLE host_applications (account_id INT PRIMARY KEY, user_id INT, host_account_id INT,
+                     host_user_id INT, status TEXT, updated_at TIMESTAMP, reviewed_by TEXT)''',
+                'INSERT INTO app_users VALUES (12, 1234, FALSE, FALSE), (45, 100000045, TRUE, FALSE)',
+                "INSERT INTO host_applications VALUES (12, 1234, 45, 100000045, 'active', NULL, NULL)",
+            ):
+                await db.execute(text(statement))
+
+        request = Request({'type': 'http', 'headers': [(b'cookie', b'admin_token=test')]})
+        status = text('SELECT status FROM host_applications WHERE account_id = 12')
+        async with sessions() as billing, sessions() as admin:
+            billing_pid = await billing.scalar(text('SELECT pg_backend_pid()'))
+            admin_pid = await admin.scalar(text('SELECT pg_backend_pid()'))
+            await billing.execute(text('SELECT id FROM app_users WHERE user_id = 100000045 FOR UPDATE'))
+            pause = asyncio.create_task(review(12, request, 'test-admin', admin, csrf_token(request), 'pause'))
+            try:
+                # Inspect the actual lock wait instead of assuming a slow pause is blocked.
+                async with asyncio.timeout(5):
+                    while not pause.done():
+                        blockers = await billing.scalar(text('SELECT pg_blocking_pids(:pid)'), {'pid': admin_pid})
+                        if billing_pid in blockers:
+                            break
+                        await asyncio.sleep(0.01)
+                self.assertFalse(pause.done(), 'pause committed while billing still held the host row')
+                self.assertEqual(await billing.scalar(status), 'active')
+                await billing.commit()
+                self.assertEqual((await asyncio.wait_for(pause, 5)).status_code, 303)
+                self.assertEqual(await billing.scalar(status), 'paused')
+            finally:
+                if not pause.done():
+                    pause.cancel()
+                await asyncio.gather(pause, return_exceptions=True)

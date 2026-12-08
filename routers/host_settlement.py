@@ -4,6 +4,7 @@ from decimal import Decimal
 import hashlib
 import hmac
 import re
+from secrets import randbelow
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
@@ -89,7 +90,7 @@ async def index(request: Request, admin: Admin, db: DB,
     config = await row(db, 'SELECT * FROM host_settlement_config WHERE id = 1')
     limit = {'offset': (page - 1) * 50, 'search': search}
     queries = {
-        'applications': '''SELECT a.*, u.nickname,
+        'applications': '''SELECT a.*, u.nickname, h.nickname AS host_nickname,
             accepted.version AS signed_version, accepted.accepted_at AS signed_at,
             accepted.sha256 AS signed_sha256 FROM host_applications a
             LEFT JOIN host_agreement_acceptances accepted ON accepted.account_id = a.account_id
@@ -100,16 +101,18 @@ async def index(request: Request, admin: Admin, db: DB,
                     ORDER BY record.accepted_at DESC LIMIT 1
                 )
             LEFT JOIN app_users u ON a.account_id = u.id AND a.user_id = u.user_id
-            WHERE (CAST(:search AS BIGINT) IS NULL OR a.user_id = :search)
+            LEFT JOIN app_users h ON h.id = a.host_account_id AND h.user_id = a.host_user_id
+            WHERE (CAST(:search AS BIGINT) IS NULL OR a.user_id = :search OR a.host_user_id = :search)
             ORDER BY CASE WHEN a.status = 'exiting' THEN 0 WHEN a.status = 'pending' THEN 1 WHEN a.status = 'approved' THEN 2 ELSE 3 END,
                 a.updated_at DESC, a.account_id DESC''',
-        'payouts': '''SELECT p.*, a.user_id FROM host_payouts p JOIN host_applications a ON a.account_id = p.account_id
-            WHERE (CAST(:search AS BIGINT) IS NULL OR a.user_id = :search)
+        'payouts': '''SELECT p.*, COALESCE(a.host_user_id, a.user_id) AS user_id FROM host_payouts p
+            JOIN host_applications a ON COALESCE(a.host_account_id, a.account_id) = p.account_id
+            WHERE (CAST(:search AS BIGINT) IS NULL OR a.user_id = :search OR a.host_user_id = :search)
             ORDER BY CASE WHEN p.status = 'paid' THEN 1 ELSE 0 END, p.is_final DESC, p.month DESC, p.id DESC''',
-        'earnings': '''SELECT e.*, a.user_id, a.status AS host_status, reversal.id AS adjustment_id FROM host_earnings e
-            JOIN host_applications a ON a.account_id = e.account_id
+        'earnings': '''SELECT e.*, COALESCE(a.host_user_id, a.user_id) AS user_id, a.status AS host_status, reversal.id AS adjustment_id FROM host_earnings e
+            JOIN host_applications a ON COALESCE(a.host_account_id, a.account_id) = e.account_id
             LEFT JOIN host_earnings reversal ON reversal.reversal_of = e.id
-            WHERE e.recognized_at IS NOT NULL AND (CAST(:search AS BIGINT) IS NULL OR a.user_id = :search)
+            WHERE e.recognized_at IS NOT NULL AND (CAST(:search AS BIGINT) IS NULL OR a.user_id = :search OR a.host_user_id = :search)
             ORDER BY e.recognized_at DESC, e.id DESC''',
     }
     records = (await db.execute(text(queries[tab] + ' LIMIT 51 OFFSET :offset'), limit)).mappings().all()
@@ -134,6 +137,26 @@ async def configure(request: Request, admin: Admin, db: DB, csrf: str = Form(...
     return redirect('applications')
 
 
+async def new_host_identity(db, account_id, app):
+    # No login credentials, original nickname/avatar, wallet, or social history are copied.
+    for _ in range(12):
+        uid = 100_000_000 + randbelow(900_000_000)
+        if await row(db, 'SELECT 1 FROM host_applications WHERE host_user_id = :uid', uid=uid):
+            continue  # Also reserve IDs deleted after a final payout.
+        created = await row(db, '''INSERT INTO app_users (user_id, package_name, nickname, country, created_time,
+            birthday, age, gender, language_name, language_code, is_anchor, is_real, is_review,
+            balance, total, call_card_num, match_card_num, chat_card_num, follow_count, fans_count, like_count,
+            call_price, is_reward_received)
+            SELECT :uid, package_name, :nickname, :country, :created, birthday, age, gender, language_name,
+            language_code, TRUE, TRUE, FALSE, 0, 0, 0, 0, 0, 0, 0, 0, 3600, TRUE
+            FROM app_users WHERE id = :id ON CONFLICT (user_id) DO NOTHING RETURNING id''',
+                            uid=uid, nickname=f'Host {uid}', country=app['country'][:64],
+                            created=int(datetime.now(timezone.utc).timestamp()), id=account_id)
+        if created:
+            return created['id'], uid
+    raise HTTPException(503, '暂时无法分配主播号，请重试')
+
+
 @router.post('/applications/{account_id}')
 async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: str = Form(...),
                  action: Literal['approve', 'reject', 'activate', 'pause', 'resume'] = Form(...),
@@ -148,8 +171,17 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
     transitions = {'approve': ('pending', 'approved'), 'reject': ('pending', 'rejected'),
                    'activate': ('approved', 'active'), 'pause': ('active', 'paused'), 'resume': ('paused', 'active')}
     before, after = transitions[action]
+    if action == 'activate' and app['status'] == 'active' and app['host_account_id']:
+        return redirect('applications')  # Idempotent after successful provisioning.
     if app['status'] != before:
         raise HTTPException(409, '申请状态已变化，请刷新后重试')
+    if action in ('pause', 'resume') and app['host_account_id'] is not None:
+        # Gift and RTC billing lock the hosted profile, not the credential owner.
+        # Hold that same lock until the status change commits.
+        host = await row(db, 'SELECT is_anchor FROM app_users WHERE id = :id AND user_id = :uid' + lock(db),
+                         id=app['host_account_id'], uid=app['host_user_id'])
+        if action == 'resume' and (not host or not host['is_anchor']):
+            raise HTTPException(409, '独立主播号不存在')
     if action in ('activate', 'resume'):
         await lock_config(db)
         config = await row(db, 'SELECT diamonds_per_usd, agreement_version FROM host_settlement_config WHERE id = 1')
@@ -168,7 +200,16 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
             raise HTTPException(409, '请核验年龄、本人身份和当前 PayPal 收款账号后再开通')
         if user['is_review'] or (action == 'activate' and user['is_anchor']):
             raise HTTPException(409, '不能把审核账号或现有主播通过该入口首次开通')
-        await db.execute(text('UPDATE app_users SET is_anchor = TRUE, is_real = TRUE WHERE id = :id'), {'id': account_id})
+        if action == 'activate':
+            if app['host_account_id'] is not None:
+                raise HTTPException(409, '该申请已绑定主播号')
+            host_id, host_uid = await new_host_identity(db, account_id, app)
+            await db.execute(text('''UPDATE host_applications SET host_account_id = :host_id,
+                host_user_id = :host_uid WHERE account_id = :id'''),
+                {'id': account_id, 'host_id': host_id, 'host_uid': host_uid})
+        elif app['host_account_id'] is None:
+            await db.execute(text('UPDATE app_users SET is_anchor = TRUE, is_real = TRUE WHERE id = :id'),
+                             {'id': account_id})
     await db.execute(text('''UPDATE host_applications SET status = :status, updated_at = :now,
         reviewed_by = :admin WHERE account_id = :id'''), {'status': after, 'now': now(), 'admin': admin, 'id': account_id})
     await db.commit()
@@ -187,6 +228,11 @@ async def exit_host(account_id: int, request: Request, admin: Admin, db: DB, csr
     app = await row(db, 'SELECT * FROM host_applications WHERE account_id = :id' + lock(db), id=account_id)
     if not app or (user and user['user_id'] != app['user_id']):
         raise HTTPException(404, '主播记录不存在')
+    settlement_id = app['host_account_id'] if app['host_account_id'] is not None else account_id
+    settlement_uid = app['host_user_id'] if app['host_user_id'] is not None else app['user_id']
+    if settlement_id != account_id:
+        await row(db, 'SELECT id FROM app_users WHERE id = :id AND user_id = :uid' + lock(db),
+                  id=settlement_id, uid=settlement_uid)
     if app['status'] == 'exited':
         return redirect('payouts')
     if action == 'stop' and app['status'] == 'exiting':
@@ -206,11 +252,11 @@ async def exit_host(account_id: int, request: Request, admin: Admin, db: DB, csr
     # concurrently. Do not lock a meter row (RTC acquires it before user locks).
     inflight = await row(db, '''SELECT session_id FROM realtime_call_billing
         WHERE opened = TRUE AND finished = FALSE AND (caller_id = :user_id OR callee_id = :user_id)
-        LIMIT 1''', user_id=app['user_id'])
+        LIMIT 1''', user_id=settlement_uid)
     amounts = await row(db, '''SELECT
         (SELECT COUNT(*) FROM host_earnings WHERE account_id = :id AND recognized_at IS NULL) AS unsettled,
         (SELECT COALESCE(SUM(usd_micros), 0) FROM host_earnings WHERE account_id = :id AND recognized_at IS NOT NULL) AS micros,
-        (SELECT COALESCE(SUM(gross_cents), 0) FROM host_payouts WHERE account_id = :id) AS billed''', id=account_id)
+        (SELECT COALESCE(SUM(gross_cents), 0) FROM host_payouts WHERE account_id = :id) AS billed''', id=settlement_id)
     if inflight or amounts['unsettled']:
         raise HTTPException(409, '还有通话未结束或收入待确认，请等通话结算后再出账')
     remainder_micros = int(amounts['micros']) - int(amounts['billed']) * MICROS_PER_CENT
@@ -224,11 +270,11 @@ async def exit_host(account_id: int, request: Request, admin: Admin, db: DB, csr
         # the existing (account_id, month) uniqueness also forbids another final.
         await db.execute(text('''INSERT INTO host_payouts (account_id, month, gross_cents, paypal_email,
             due_on, status, is_final, recorded_by) VALUES (:id, 'final', :cents, :email, :due, 'pending', TRUE, :admin)'''),
-            {'id': account_id, 'cents': cents, 'email': app['paypal_email'],
+            {'id': settlement_id, 'cents': cents, 'email': app['paypal_email'],
              'due': final_due_on(app['exit_requested_at']), 'admin': admin})
     await db.execute(text('''UPDATE host_applications SET status = 'exited', updated_at = :at, reviewed_by = :admin
         WHERE account_id = :id'''), {'id': account_id, 'at': now(), 'admin': admin})
-    if user:
+    if user and app['host_account_id'] is None:
         await db.execute(text('UPDATE app_users SET is_anchor = FALSE WHERE id = :id'), {'id': account_id})
     await db.commit()
     return redirect('payouts' if cents > 0 else 'applications')
@@ -297,7 +343,7 @@ async def reverse(earning_id: int, request: Request, admin: Admin, db: DB, csrf:
     hit = await row(db, 'SELECT * FROM host_earnings WHERE id = :id' + lock(db), id=earning_id)
     if not hit or hit['kind'] not in ('call', 'gift') or hit['recognized_at'] is None:
         raise HTTPException(404, '找不到已确认的原消费分成')
-    app = await row(db, 'SELECT status FROM host_applications WHERE account_id = :id', id=hit['account_id'])
+    app = await row(db, 'SELECT status FROM host_applications WHERE COALESCE(host_account_id, account_id) = :id', id=hit['account_id'])
     if app and app['status'] == 'exited':
         raise HTTPException(409, '退出结算已锁定，请先人工核对，不要改动已出账金额')
     try:

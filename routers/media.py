@@ -184,12 +184,12 @@ async def preview_private_media(request: Request, id: int, db: AsyncSession = De
     require_login(request, db)
     media = (await db.execute(select(models.Media).where(models.Media.id == id))).scalar_one_or_none()
     if not media or not media.private_storage or not media.object_key:
-        raise HTTPException(status_code=404, detail="私有视频不存在")
+        raise HTTPException(status_code=404, detail="私有媒体不存在")
     try:
         url = PrivateMediaR2Client().preview_url(media.object_key)
     except Exception as error:
         logger.warning('Could not sign admin media preview (%s)', type(error).__name__)
-        raise HTTPException(status_code=503, detail="私有视频预览暂不可用") from None
+        raise HTTPException(status_code=503, detail="私有媒体预览暂不可用") from None
     return RedirectResponse(url, headers={'Cache-Control': 'private, no-store'})
 
 
@@ -269,11 +269,13 @@ async def update_media(
     target_type = media.video_type if video_type is None else video_type
     if target_type in (1, 2) and not target_is_video:
         return {"code": 400, "msg": "通话和直播素材必须使用视频文件"}
-    target_private = target_is_video and target_type in (1, 2)
+    if media.is_private_album and (url or upload_token or target_type != 0 or target_is_video != media.is_video):
+        return {"code": 400, "msg": "私有相册素材不支持替换文件或更改类别"}
+    target_private = media.is_private_album or (target_is_video and target_type in (1, 2))
     key = _private_upload_key(upload_token, target_type, admin) if upload_token else None
     if upload_token and (not target_private or url or not key):
         return {"code": 400, "msg": "请按所选类型重新上传私有视频"}
-    if target_private and not key and (url or not media.uses_managed_playback):
+    if target_private and not media.is_private_album and not key and (url or not media.uses_managed_playback):
         return {"code": 400, "msg": "请先上传私有视频"}
     if media.private_storage and not target_private and not url:
         return {"code": 400, "msg": "请上传新文件后再更改素材类别"}
@@ -328,6 +330,6 @@ async def delete_media(
     media = result.scalar_one_or_none()
     if not media:
         return {"code": 404, "msg": "媒体不存在"}
-    db.delete(media)
+    await db.delete(media)
     await db.commit()
     return {"code": 200, "msg": "删除成功"}

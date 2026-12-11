@@ -42,6 +42,7 @@
                     <th class="small-cell">视频</th>
                     <th class="small-cell">视频类型</th>
                     <th class="small-cell">VIP</th>
+                    <th class="small-cell">相册顺序</th>
                     <th class="small-cell">创建时间</th>
                     <th class="action-cell">操作</th>
                 </tr>
@@ -54,8 +55,10 @@
                     <td class="cover-thumb">
                         {% if item.resolved_cover %}
                         <img src="{{ item.resolved_cover }}" alt="封面">
-                        {% elif item.resolved_url %}
+                        {% elif item.resolved_url and not item.is_video %}
                         <img src="{{ item.resolved_url }}" alt="图片">
+                        {% elif item.is_private_album or item.is_video %}
+                        <span class="text-muted">编辑中可预览</span>
                         {% else %}
                         <span class="text-muted">无</span>
                         {% endif %}
@@ -87,6 +90,7 @@
                         <span class="badge bg-secondary">否</span>
                         {% endif %}
                     </td>
+                    <td>{{ item.album_position + 1 if item.album_position is not none else '—' }}</td>
                     <td>
                         {% if item.created_time %}
                         {{ item.created_time.strftime("%Y-%m-%d %H:%M:%S") }}
@@ -100,6 +104,7 @@
                                 data-user_id="{{ item.user_id }}"
                                 data-cover="{{ item.resolved_cover }}"
                                 data-url="{{ item.resolved_url }}"
+                                data-private_album="{{ item.is_private_album|tojson }}"
                                 data-private_storage="{{ item.private_storage|tojson }}"
                                 data-is_video="{{ item.is_video }}"
                                 data-is_vip="{{ item.is_vip }}"
@@ -261,6 +266,7 @@ function openeditMediaModal(data) {
     form.find('[name=cover]').val(data.cover || '');
     form.find('[name=is_vip][value=' + (data.is_vip ? 'true' : 'false') + ']').prop('checked', true);
     form.find('[name=video_type]').val(String(data.video_type || 0));
+    form.find('[name=video_type], [name=media_file]').prop('disabled', data.private_album);
     const source = data.private_storage
         ? '/admin/api/preview_private_media?id=' + encodeURIComponent(data.id)
         : (data.is_video ? data.url : (data.cover || data.url));
@@ -273,6 +279,7 @@ $(document).on('click', '.edit-media-btn', function() {
     openeditMediaModal({
         id: b.data('id'), user_id: b.data('user_id'), cover: b.data('cover'),
         url: b.data('url'), private_storage: b.data('private_storage') === true,
+        private_album: b.data('private_album') === true,
         is_video: b.data('is_video') === true || b.data('is_video') === 'True' || b.data('is_video') === 'true',
         is_vip: b.data('is_vip') === true || b.data('is_vip') === 'True' || b.data('is_vip') === 'true',
         video_type: Number(b.data('video_type')) || 0
@@ -350,7 +357,7 @@ async function saveMedia(button, mode) {
         });
     } finally {
         button.disabled = false;
-        fileInput.disabled = false;
+        fileInput.disabled = editing && currentEditMediaData.private_album;
     }
 }
 

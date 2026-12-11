@@ -56,6 +56,7 @@ def _upgrade_media_playback(sync_conn):
     for name, definition in {
         'object_key': 'VARCHAR',
         'private_storage': 'BOOLEAN NOT NULL DEFAULT FALSE',
+        'album_position': 'INTEGER',
     }.items():
         if name not in columns:
             sync_conn.execute(text(f'ALTER TABLE app_medias ADD COLUMN{guard} {name} {definition}'))

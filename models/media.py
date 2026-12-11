@@ -19,7 +19,12 @@ class Media(Base):
     is_vip = Column(Boolean, default=False)
     is_video = Column(Boolean, default=False)
     video_type = Column(Integer, index=True, default=0) # 0: 普通视频, 1: 通话视频, 2: 直播视频
+    album_position = Column(Integer, nullable=True)  # NULL: append after explicitly sorted items
     created_time = Column(DateTime, default=lambda: datetime.datetime.now())
+
+    @property
+    def is_private_album(self):
+        return self.private_storage and (self.object_key or '').startswith('profile-album/')
 
     @property
     def uses_managed_playback(self):

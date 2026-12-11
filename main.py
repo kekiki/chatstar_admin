@@ -7,6 +7,8 @@ from config import ADMIN_PUBLIC_HOST, APP_TITLE, APP_HOST, APP_PORT, CF_ACCESS_R
 from routers import auth_router, dashboard_router, user_router, user_report_router, anchor_router, order_router, app_list_router, app_review_router, product_router, gift_router, media_router, task_router, app_config_router
 from routers import black_white_router
 from routers.auth import require_login
+from routers.call_records import router as call_records_router
+from routers.gift_records import router as gift_records_router
 from routers.host_settlement import router as host_settlement_router
 
 @asynccontextmanager
@@ -49,7 +51,7 @@ async def health():
 app.include_router(auth_router)
 for route_group in (
     dashboard_router, user_router, user_report_router, anchor_router, host_settlement_router,
-    order_router, app_list_router, app_review_router, product_router, gift_router, media_router,
+    call_records_router, gift_records_router, order_router, app_list_router, app_review_router, product_router, gift_router, media_router,
     task_router, app_config_router, black_white_router,
 ):
     app.include_router(route_group, dependencies=[Depends(require_login)])

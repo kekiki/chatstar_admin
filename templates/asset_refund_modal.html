@@ -1,0 +1,87 @@
+<div class="modal fade" id="diamondRefundModal" tabindex="-1" aria-labelledby="diamondRefundTitle" aria-hidden="true">
+    <div class="modal-dialog">
+        <form class="modal-content" id="diamondRefundForm">
+            <div class="modal-header">
+                <h5 class="modal-title" id="diamondRefundTitle">退还钻石</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <p>退还给用户 <strong id="diamondRefundUser"></strong>，本次最多可退 <strong id="diamondRefundAvailable"></strong> 钻石。</p>
+                <label for="diamondRefundAmount" class="form-label">本次退还钻石数量</label>
+                <input type="number" id="diamondRefundAmount" class="form-control" min="1" step="1" required
+                       placeholder="请输入正整数" aria-describedby="diamondRefundHelp">
+                <div id="diamondRefundHelp" class="form-text">退还后会写入交易流水并发送系统消息。{{ diamond_refund_note | default('') }}</div>
+                <div id="diamondRefundError" class="text-danger small mt-2" role="alert" hidden></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="submit" class="btn btn-primary" id="diamondRefundSubmit">确认退还</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+(() => {
+    const csrf = {{ refund_csrf | tojson }};
+    const modalElement = document.getElementById('diamondRefundModal');
+    const form = document.getElementById('diamondRefundForm');
+    const input = document.getElementById('diamondRefundAmount');
+    const submit = document.getElementById('diamondRefundSubmit');
+    const error = document.getElementById('diamondRefundError');
+    let trigger;
+    let submitting = false;
+
+    modalElement.addEventListener('shown.bs.modal', () => input.focus());
+    modalElement.addEventListener('hide.bs.modal', event => {
+        if (submitting) event.preventDefault();
+    });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (submitting || !trigger || !form.reportValidity()) return;
+        const {refundUrl, amount: available} = trigger.dataset;
+        submitting = true;
+        submit.disabled = input.disabled = true;
+        error.hidden = true;
+        let succeeded = false;
+        apiRequest(refundUrl, 'POST',
+            {csrf, amount: Number(input.value), expected_available: Number(available)}, {
+                onSuccess: () => {
+                    succeeded = true;
+                    window.location.reload();
+                },
+                onError: data => {
+                    error.textContent = typeof data.detail === 'string' ? data.detail : '退还失败，请检查数量后重试';
+                    error.hidden = false;
+                },
+            }).finally(() => {
+                if (!succeeded) {
+                    submitting = false;
+                    submit.disabled = input.disabled = false;
+                }
+            });
+    });
+
+    modalElement.addEventListener('hidden.bs.modal', () => trigger?.focus());
+
+    document.querySelectorAll('.asset-refund').forEach(button => {
+        button.addEventListener('click', () => {
+            const {refundUrl, asset, userId, amount, label} = button.dataset;
+            if (asset === 'diamond') {
+                trigger = button;
+                form.reset();
+                error.hidden = true;
+                input.max = amount;
+                document.getElementById('diamondRefundUser').textContent = userId;
+                document.getElementById('diamondRefundAvailable').textContent = amount;
+                bootstrap.Modal.getOrCreateInstance(modalElement).show(button);
+                return;
+            }
+            if (!window.confirm(`确认将 ${amount} ${label}原路退还给用户 ${userId}？退还后会写入交易流水并发送系统消息。`)) return;
+            button.disabled = true;
+            apiRequest(refundUrl, 'POST',
+                {csrf}, {onSuccess: () => window.location.reload()})
+                .finally(() => { button.disabled = false; });
+        });
+    });
+})();
+</script>

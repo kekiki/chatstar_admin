@@ -1,4 +1,5 @@
 from .admin import AdminUser
+from .call_audit import CallAudit, CallAuditTransaction
 from .app_list import AppList
 from .app_review import AppReview
 from .user import AppUser
@@ -9,9 +10,9 @@ from .stat import DailyStat, DailyUserActivity
 from .media import Media
 from .black_white import BlackWhiteUser, BlackWhiteIp, BlackWhiteDevice
 from .product import Product
-from .gift import Gift
+from .gift import Gift, GiftCharge, GiftRecord, GiftRefund
 from .task import Task
 from .config import AppConfig
 from .transaction import Transaction
 
-__all__ = ['AdminUser', 'AppList', 'AppReview', 'AppUser', 'UserReport', 'PayOrder', 'ChatMessage', 'DailyStat', 'DailyUserActivity', 'Media', 'BlackWhiteUser', 'BlackWhiteIp', 'BlackWhiteDevice', 'Product', 'Gift', 'Task', 'AppConfig', 'Transaction']
+__all__ = ['AdminUser', 'CallAudit', 'CallAuditTransaction', 'AppList', 'AppReview', 'AppUser', 'UserReport', 'PayOrder', 'ChatMessage', 'DailyStat', 'DailyUserActivity', 'Media', 'BlackWhiteUser', 'BlackWhiteIp', 'BlackWhiteDevice', 'Product', 'Gift', 'GiftCharge', 'GiftRecord', 'GiftRefund', 'Task', 'AppConfig', 'Transaction']

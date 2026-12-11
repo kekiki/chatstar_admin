@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block content %}
+<h2 class="mb-3">送礼记录</h2>
+<form action="/admin/gift_records" method="get" class="row g-3 mb-3 align-items-end">
+    {% for key, label in [('sender_id', '送礼方ID'), ('receiver_id', '收礼方ID'), ('gift_id', '礼物ID')] %}
+    <div class="col-auto">
+        <label for="{{ key }}">{{ label }}</label>
+        <input id="{{ key }}" class="form-control" name="{{ key }}" value="{{ filters[key] }}"
+               placeholder="输入{{ label }}" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10" size="12">
+    </div>
+    {% endfor %}
+    <div class="col-auto">
+        <label for="refund_status">退款状态</label>
+        <select id="refund_status" class="form-select" name="refund_status">
+            <option value="">全部</option>
+            {% for value, name in refund_states.items() %}
+            <option value="{{ value }}"{% if filters.refund_status == value %} selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-auto">
+        <label for="start_date">起始日期</label>
+        <input type="date" id="start_date" class="form-control" name="start_date" value="{{ filters.start_date }}">
+    </div>
+    <div class="col-auto">
+        <label for="end_date">结束日期</label>
+        <input type="date" id="end_date" class="form-control" name="end_date" value="{{ filters.end_date }}">
+    </div>
+    <div class="col-auto">
+        <button type="submit" class="btn btn-primary">查询</button>
+        <a href="/admin/gift_records" class="btn btn-outline-secondary">重置</a>
+    </div>
+</form>
+<p class="text-muted small mb-3">时间按北京时间展示。只有能核对到原始扣费流水的送礼记录可以退款。退款仅退给送礼方，不撤回礼物或改动收礼方收益。</p>
+<div class="card">
+    <div class="table-responsive">
+        <table class="table table-hover table-striped mb-0 compact-table">
+            <thead class="table-dark">
+                <tr>
+                    <th scope="col">记录ID</th>
+                    <th scope="col">送礼方ID</th>
+                    <th scope="col">收礼方ID</th>
+                    <th scope="col">礼物</th>
+                    <th scope="col">数量</th>
+                    <th scope="col">单价（钻石）</th>
+                    <th scope="col">消耗钻石</th>
+                    <th scope="col">已退钻石</th>
+                    <th scope="col">退款状态</th>
+                    <th scope="col">送礼时间</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in records %}
+                <tr>
+                    <td>{{ item.id }}</td>
+                    <td>{{ item.sender_id if item.sender_id is not none else '—' }}</td>
+                    <td>{{ item.receiver_id if item.receiver_id is not none else '—' }}</td>
+                    <td>{{ item.gift_name or (item.catalog_name if item.quantity is none else '') or '—' }}
+                        {% if item.gift_id is not none %}<span class="text-muted">#{{ item.gift_id }}</span>{% endif %}
+                        {% if item.quantity is none and item.catalog_name %}<span class="text-muted">（当前名称）</span>{% endif %}</td>
+                    <td>{{ item.quantity if item.quantity is not none else '—' }}</td>
+                    <td>{{ item.unit_diamonds if item.unit_diamonds is not none else '—' }}</td>
+                    <td>{{ item.charged if item.charged is not none else '—' }}</td>
+                    <td>{{ item.refunded if item.charged is not none else '—' }}</td>
+                    <td>{{ item.state }}
+                        {% if item.available > 0 %}
+                        <button type="button" class="btn btn-sm btn-outline-primary ms-1 asset-refund"
+                                data-refund-url="/admin/api/gift_records/{{ item.id }}/refund" data-asset="diamond"
+                                data-user-id="{{ item.sender_id }}" data-amount="{{ item.available }}">退还</button>
+                        {% endif %}
+                    </td>
+                    <td>{{ item.sent_at }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="10" class="text-center text-muted py-3">暂无符合条件的送礼记录</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="p-3 d-flex justify-content-between align-items-center">
+        <span>共 {{ total }} 条{% if total_pages %}，第 {{ page }} / {{ total_pages }} 页{% endif %}</span>
+        {% if previous_url or next_url %}
+        <nav aria-label="送礼记录分页">
+            <ul class="pagination mb-0">
+                {% if previous_url %}<li class="page-item"><a class="page-link" href="{{ previous_url }}">上一页</a></li>{% endif %}
+                {% if next_url %}<li class="page-item"><a class="page-link" href="{{ next_url }}">下一页</a></li>{% endif %}
+            </ul>
+        </nav>
+        {% endif %}
+    </div>
+</div>
+{% set diamond_refund_note = '仅退回送礼方钱包，不撤回礼物或扣减收礼方收益。' %}
+{% include "asset_refund_modal.html" %}
+{% endblock %}

@@ -133,8 +133,9 @@ class AdminUserListTest(unittest.IsolatedAsyncioTestCase):
             '''))
         async with sessions.begin() as db:
             db.add_all([
-                AppUser(id=1, user_id=1001, is_review=True, created_time=4),
-                AppUser(id=2, user_id=1002, is_review=False, created_time=3),
+                AppUser(id=1, user_id=1001, is_review=True, created_time=4, agent='ChatStar,1.0.0,100',
+                        last_app_version='2.1.0', last_app_build_number='210', last_app_version_reported_at=1700000000),
+                AppUser(id=2, user_id=1002, is_review=False, created_time=3, agent='ChatStar,1.1.0,110'),
                 AppUser(id=3, user_id=1003, created_time=2),  # Stale applicant ID.
                 AppUser(id=4, user_id=1004, created_time=1),  # Linked host no longer exists.
                 AppUser(id=5, user_id=1005, created_time=0),  # No application.
@@ -159,3 +160,8 @@ class AdminUserListTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(re.findall(r'<td class="linked-host-id">([^<]*)</td>', response.text), ['9001', '', '', '', ''])
         self.assertEqual(re.findall(r'<td class="small-cell review-status">\s*<span[^>]*>([是否])</span>', response.text),
                          ['是', '否', '否', '否', '否'])
+        versions = re.findall(r'<td class="app-version">\s*(.*?)\s*</td>', response.text, re.DOTALL)
+        self.assertEqual(versions[:3], ['2.1.0 (210)', '1.1.0 <span class="text-muted">（注册版本）</span>',
+                                        '<span class="text-muted">未上报</span>'])
+        self.assertEqual(re.findall(r'<td class="app-version-reported-at">([^<]*)</td>', response.text),
+                         ['2023-11-15 06:13:20', '-', '-', '-', '-'])

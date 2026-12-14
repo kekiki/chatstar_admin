@@ -64,7 +64,8 @@
                     <th class="small-cell">余额</th>
                     <th class="small-cell">VIP</th>
                     <th class="ellipsis-cell">VIP到期</th>
-                    <th class="ellipsis-cell">App版本</th>
+                    <th title="最近一次有效上报的版本；未上报时显示注册版本">最近使用 App 版本</th>
+                    <th title="北京时间（UTC+8）">版本上报时间</th>
                     <th>账户状态</th>
                     <th>IP状态</th>
                     <th>设备状态</th>
@@ -134,7 +135,16 @@
                         -
                         {% endif %}
                     </td>
-                    <td class="ellipsis-cell" title="{{ item.agent or '-' }}">{{ item.agent or '-' }}</td>
+                    <td class="app-version">
+                        {% if item.last_app_version %}
+                        {{ item.last_app_version }}{% if item.last_app_build_number %} ({{ item.last_app_build_number }}){% endif %}
+                        {% elif item.registration_app_version %}
+                        {{ item.registration_app_version }} <span class="text-muted">（注册版本）</span>
+                        {% else %}
+                        <span class="text-muted">未上报</span>
+                        {% endif %}
+                    </td>
+                    <td class="app-version-reported-at">{{ item.last_app_version_reported_at | version_report_time }}</td>
                     <td>
                         {% if item.account_status is none %}
                         <span class="badge bg-success">正常</span>

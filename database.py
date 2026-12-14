@@ -62,6 +62,20 @@ def _upgrade_media_playback(sync_conn):
             sync_conn.execute(text(f'ALTER TABLE app_medias ADD COLUMN{guard} {name} {definition}'))
 
 
+def _upgrade_user_app_version(sync_conn):
+    from sqlalchemy import inspect, text
+
+    columns = {column['name'] for column in inspect(sync_conn).get_columns('app_users')}
+    guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+    for name, definition in {
+        'last_app_version': 'VARCHAR(64)',
+        'last_app_build_number': 'VARCHAR(64)',
+        'last_app_version_reported_at': 'BIGINT',
+    }.items():
+        if name not in columns:
+            sync_conn.execute(text(f'ALTER TABLE app_users ADD COLUMN{guard} {name} {definition}'))
+
+
 async def init_db_tables():
     global _tables_initialized
     if _tables_initialized:
@@ -70,6 +84,7 @@ async def init_db_tables():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_upgrade_media_playback)
+        await conn.run_sync(_upgrade_user_app_version)
     _tables_initialized = True
 
 async def get_db():

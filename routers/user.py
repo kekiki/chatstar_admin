@@ -5,6 +5,7 @@ from passlib.hash import pbkdf2_sha256
 from sqlalchemy import select, or_, cast, String, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
+from routers.record_dates import REPORT_TZ
 from tools import get_page_params, paginate_query
 import models
 import datetime
@@ -24,6 +25,13 @@ def datetime_format(timestamp):
         return str(timestamp)
 
 templates.env.filters["datetime_format"] = datetime_format
+
+
+def version_report_time(timestamp):
+    return datetime.datetime.fromtimestamp(timestamp, REPORT_TZ).strftime('%Y-%m-%d %H:%M:%S') if timestamp else '-'
+
+
+templates.env.filters['version_report_time'] = version_report_time
 
 @router.get("/admin/user", response_class=HTMLResponse)
 async def user_list(

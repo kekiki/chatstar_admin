@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, ForeignKey, Boolean, String
+from sqlalchemy import BigInteger, Column, Integer, ForeignKey, Boolean, String
 from database import Base
 import datetime
 from media_playback import public_asset_url
@@ -22,6 +22,9 @@ class AppUser(Base):
     language_code = Column(String(16), default="en")
     is_review = Column(Boolean, default=False)
     agent = Column(String(255), default="")
+    last_app_version = Column(String(64))
+    last_app_build_number = Column(String(64))
+    last_app_version_reported_at = Column(BigInteger)
     birthday = Column(Integer, default=lambda: int(datetime.datetime.now().timestamp() - 86400 * 365 * 25))
     password = Column(String(255))
     total = Column(Integer, default=0)
@@ -48,6 +51,11 @@ class AppUser(Base):
     install_begin_timestamp_server_seconds = Column(Integer)
     install_version = Column(String(64))
     google_play_instant = Column(Boolean, default=False)
+
+    @property
+    def registration_app_version(self):
+        version_and_build = (self.agent or '').partition(',')[2]
+        return version_and_build.partition(',')[0].strip()
 
     @property
     def resolved_avatar(self):

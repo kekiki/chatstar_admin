@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request, Depends, Query, Body
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from passlib.hash import pbkdf2_sha256
-from sqlalchemy import select, or_, cast, String
+from sqlalchemy import select, or_, cast, String, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from tools import get_page_params, paginate_query
@@ -58,6 +58,21 @@ async def user_list(
 
     page_data = await paginate_query(db, q, offset, page_size)
 
+    # Applications can retain historical IDs; only show bindings to existing hosts.
+    linked_host_ids = {}
+    if page_data["list"]:
+        bindings = await db.execute(
+            text("""
+                SELECT a.account_id, a.user_id, a.host_user_id
+                FROM host_applications a
+                JOIN app_users h ON h.id = a.host_account_id AND h.user_id = a.host_user_id
+                WHERE a.account_id IN :account_ids AND h.is_anchor = TRUE
+            """).bindparams(bindparam("account_ids", expanding=True)),
+            {"account_ids": [user.id for user in page_data["list"]]},
+        )
+        linked_host_ids = {(account_id, user_id): host_user_id
+                           for account_id, user_id, host_user_id in bindings.all()}
+
     # Fetch black/white status data
     user_ids = [user.user_id for user in page_data["list"]]
     device_ids = [user.device_id for user in page_data["list"] if user.device_id]
@@ -101,6 +116,7 @@ async def user_list(
         "active_menu": "user",
         "apps": apps,
         "page_data": page_data,
+        "linked_host_ids": linked_host_ids,
         "keyword": keyword,
         "start_date": start_date,
         "end_date": end_date,

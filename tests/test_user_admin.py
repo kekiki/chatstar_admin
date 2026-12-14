@@ -1,14 +1,17 @@
 import os
+import re
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from passlib.context import CryptContext
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
-# The routes use a fake session, so the tests don't need a configured database.
+# Tests override the database dependency, so no configured database is needed.
 with patch.dict(os.environ, {
     "ENV_MODE": "test",
     "DATABASE_URL": "postgresql://test:test@localhost/test",
@@ -18,6 +21,7 @@ with patch.dict(os.environ, {
     )},
 }):
     from auth import create_access_token
+    from database import Base
     from models import AppUser, BlackWhiteUser
     from routers.user import get_db, router
 
@@ -74,9 +78,10 @@ class AdminUserRoutesTest(unittest.TestCase):
                 users_result.scalars.return_value.all.return_value = [AppUser(user_id=123, **fields)]
                 empty_result = Mock()
                 empty_result.scalars.return_value.all.return_value = []
+                empty_result.all.return_value = []
                 count_result = Mock()
                 count_result.scalar_one.return_value = 1
-                self.db.execute.side_effect = [empty_result, count_result, users_result] + [empty_result] * 2
+                self.db.execute.side_effect = [empty_result, count_result, users_result] + [empty_result] * 3
 
                 response = self.client.get("/admin/user")
 
@@ -111,3 +116,46 @@ class AdminUserRoutesTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422)
         self.db.commit.assert_not_awaited()
+
+
+class AdminUserListTest(unittest.IsolatedAsyncioTestCase):
+    async def test_review_and_linked_host_columns(self):
+        engine = create_async_engine('sqlite+aiosqlite://')
+        self.addAsyncCleanup(engine.dispose)
+        sessions = async_sessionmaker(engine)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            await conn.execute(text('''CREATE TABLE host_applications (
+                account_id INTEGER PRIMARY KEY, user_id INTEGER, host_account_id INTEGER, host_user_id INTEGER
+            )'''))
+            await conn.execute(text('''INSERT INTO host_applications VALUES
+                (1, 1001, 11, 9001), (2, 1002, NULL, NULL), (3, 1999, 12, 9002), (4, 1004, 13, 9003)
+            '''))
+        async with sessions.begin() as db:
+            db.add_all([
+                AppUser(id=1, user_id=1001, is_review=True, created_time=4),
+                AppUser(id=2, user_id=1002, is_review=False, created_time=3),
+                AppUser(id=3, user_id=1003, created_time=2),  # Stale applicant ID.
+                AppUser(id=4, user_id=1004, created_time=1),  # Linked host no longer exists.
+                AppUser(id=5, user_id=1005, created_time=0),  # No application.
+                AppUser(id=11, user_id=9001, is_anchor=True),
+                AppUser(id=12, user_id=9002, is_anchor=True),
+            ])
+
+        async def db_override():
+            async with sessions() as db:
+                yield db
+
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[get_db] = db_override
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
+            client.cookies.set('admin_token', create_access_token({'sub': 'test-admin'}))
+            response = await client.get('/admin/user')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('>是否审核</th>', response.text)
+        self.assertIn('>关联主播ID</th>', response.text)
+        self.assertEqual(re.findall(r'<td class="linked-host-id">([^<]*)</td>', response.text), ['9001', '', '', '', ''])
+        self.assertEqual(re.findall(r'<td class="small-cell review-status">\s*<span[^>]*>([是否])</span>', response.text),
+                         ['是', '否', '否', '否', '否'])

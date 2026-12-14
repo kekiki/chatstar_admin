@@ -52,6 +52,8 @@
             <thead class="table-dark">
                 <tr>
                     <th>ID</th>
+                    <th>关联主播ID</th>
+                    <th class="small-cell">是否审核</th>
                     <th>所属应用</th>
                     <th>头像</th>
                     <th>昵称</th>
@@ -76,6 +78,14 @@
                     <td>{{ item.user_id }}
                         {% if item.is_anchor %}
                         <span class="badge bg-info">主播</span>
+                        {% endif %}
+                    </td>
+                    <td class="linked-host-id">{{ linked_host_ids.get((item.id, item.user_id), '') }}</td>
+                    <td class="small-cell review-status">
+                        {% if item.is_review %}
+                        <span class="badge bg-success">是</span>
+                        {% else %}
+                        <span class="badge bg-secondary">否</span>
                         {% endif %}
                     </td>
                     <td class="ellipsis-cell" title="{% for app in apps %}{% if app.package_name == item.package_name %}{{ app.app_name }}{% endif %}{% endfor %}">

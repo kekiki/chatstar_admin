@@ -29,6 +29,7 @@ MICROS_PER_CENT = 10_000
 SHARE_PERCENT = re.compile(r'(?:[0-9]{1,3}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})')
 AGREEMENT_MAX_BYTES = 100_000
 AGREEMENT_URL = '/admin/host-settlement/agreement'
+REJECTION_REASON_MAX = 500
 
 
 def usd(cents):
@@ -127,6 +128,7 @@ async def index(request: Request, admin: Admin, db: DB,
     return templates.TemplateResponse(request, 'host_settlement.html', {
         'active_menu': 'host-settlement', 'tab': tab, 'page': page, 'search': search, 'has_more': len(records) > 50,
         'records': records[:50], 'config': config, 'csrf': csrf_token(request),
+        'rejection_reason_max': REJECTION_REASON_MAX,
     }, headers={'Cache-Control': 'no-store'})
 
 
@@ -233,31 +235,45 @@ async def configure_shares(request: Request, admin: Admin, db: DB, csrf: str = F
 async def new_host_identity(db, account_id, app):
     # review() holds the settlement config lock, serializing allocations in the
     # nine-digit range. Legacy app_users tables lack a unique user_id constraint.
-    # No login credentials, original nickname/avatar, wallet, or social history are copied.
+    # Snapshot only profile fields, never credentials, wallet, or social history.
     for _ in range(12):
         uid = 100_000_000 + randbelow(900_000_000)
-        created = await row(db, '''INSERT INTO app_users (user_id, package_name, nickname, country, created_time,
+        created = await row(db, '''INSERT INTO app_users (user_id, package_name, nickname, avatar, country, created_time,
             birthday, age, gender, language_name, language_code, is_anchor, is_real, is_review,
             balance, total, call_card_num, match_card_num, chat_card_num, follow_count, fans_count, like_count,
             call_price, is_reward_received)
-            SELECT :uid, package_name, :nickname, :country, :created, birthday, age, gender, language_name,
+            SELECT :uid, package_name, CASE WHEN NULLIF(TRIM(nickname), '') IS NULL THEN :fallback ELSE nickname END,
+            avatar, :country, :created, birthday, age, gender, language_name,
             language_code, TRUE, TRUE, FALSE, 0, 0, 0, 0, 0, 0, 0, 0, 3600, TRUE
             FROM app_users WHERE id = :id
                 AND NOT EXISTS (SELECT 1 FROM app_users WHERE user_id = :uid)
                 AND NOT EXISTS (SELECT 1 FROM host_applications WHERE host_user_id = :uid)
             RETURNING id''',
-                            uid=uid, nickname=f'Host {uid}', country=app['country'][:64],
+                            uid=uid, fallback=f'Host {uid}', country=app['country'][:64],
                             created=int(datetime.now(timezone.utc).timestamp()), id=account_id)
         if created:
             return created['id'], uid
     raise HTTPException(503, '暂时无法分配主播号，请重试')
 
 
+def notify_applicant(db, user_id, content):
+    # The API delivers this after commit via WebSocket or replays it on reconnect.
+    db.add(ChatMessage(msg_no=uuid4().hex, sender_id=SYSTEM_USER_ID, receiver_id=user_id,
+                       msg_type='text', content=content, created_time=int(datetime.now(timezone.utc).timestamp()),
+                       replay_on_reconnect=True))
+
+
 @router.post('/applications/{account_id}')
 async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: str = Form(...),
                  action: Literal['approve', 'reject', 'activate', 'pause', 'resume'] = Form(...),
-                 verified: bool = Form(False), paypal_email: str | None = Form(None, max_length=254)):
+                 verified: bool = Form(False), paypal_email: str | None = Form(None, max_length=254),
+                 rejection_reason: Annotated[str | None, Form(max_length=REJECTION_REASON_MAX)] = None):
     check_csrf(request, csrf)
+    reason = None
+    if action == 'reject' and rejection_reason:
+        reason = rejection_reason.replace('\r\n', '\n').replace('\r', '\n').strip() or None
+        if reason and '\x00' in reason:
+            raise HTTPException(422, '拒绝原因包含无效字符')
     if db.get_bind().dialect.name == 'sqlite':
         await db.execute(text('UPDATE app_users SET is_anchor = is_anchor WHERE id = :id'), {'id': account_id})
     user = await row(db, 'SELECT id, user_id, is_anchor, is_review, language_code FROM app_users WHERE id = :id' + lock(db), id=account_id)
@@ -283,6 +299,7 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
                          id=app['host_account_id'], uid=app['host_user_id'])
         if action == 'resume' and (not host or not host['is_anchor']):
             raise HTTPException(409, '独立主播号不存在')
+    is_chinese = (user['language_code'] or '').lower().startswith('zh')
     if provisioning or action == 'resume':
         await lock_config(db)
         config = await row(db, 'SELECT diamonds_per_usd, agreement_version FROM host_settlement_config WHERE id = 1')
@@ -308,22 +325,24 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
             await db.execute(text('''UPDATE host_applications SET host_account_id = :host_id,
                 host_user_id = :host_uid WHERE account_id = :id'''),
                 {'id': account_id, 'host_id': host_id, 'host_uid': host_uid})
-            # Write the inbox message in the same transaction as activation. The
-            # API worker delivers it after commit, including on a later reconnect.
-            content = (
+            notify_applicant(db, app['user_id'], (
                 '你的主播申请已通过，主播号已开通。可在「我的」切换主播身份，或打开「成为主播」查看结果。'
-                if (user['language_code'] or '').lower().startswith('zh') else
+                if is_chinese else
                 'Your host application was approved and your host profile is active. '
                 'Go to Me to switch profiles or open Become a Host to view the result.'
-            )
-            db.add(ChatMessage(msg_no=uuid4().hex, sender_id=SYSTEM_USER_ID, receiver_id=app['user_id'],
-                               msg_type='text', content=content, created_time=int(datetime.now(timezone.utc).timestamp()),
-                               replay_on_reconnect=True))
+            ))
         elif app['host_account_id'] is None:
             await db.execute(text('UPDATE app_users SET is_anchor = TRUE, is_real = TRUE WHERE id = :id'),
                              {'id': account_id})
-    await db.execute(text('''UPDATE host_applications SET status = :status, updated_at = :now,
-        reviewed_by = :admin WHERE account_id = :id'''), {'status': after, 'now': now(), 'admin': admin, 'id': account_id})
+    if action == 'reject':
+        content = ('你的主播申请未通过。可在 App 的「成为主播」页面查看审核结果。' if is_chinese else
+                   'Your host application was not approved. Open Become a Host in the app to view the result.')
+        if reason:
+            content += ('\n\n拒绝原因：' if is_chinese else '\n\nReason: ') + reason
+        notify_applicant(db, app['user_id'], content)
+    await db.execute(text('''UPDATE host_applications SET status = :status, rejection_reason = :reason,
+        updated_at = :now, reviewed_by = :admin WHERE account_id = :id'''),
+        {'status': after, 'reason': reason, 'now': now(), 'admin': admin, 'id': account_id})
     await db.commit()
     return redirect('applications')
 

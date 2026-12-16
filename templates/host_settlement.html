@@ -203,6 +203,12 @@
                         </td>
                         <td>
                             {{ badge(application_states, r.status) }}
+                            {% if r.status == 'rejected' and r.rejection_reason %}
+                            <div class="settlement-detail small mt-2">
+                                <div class="text-body-secondary">拒绝原因</div>
+                                <div style="white-space: pre-wrap">{{ r.rejection_reason }}</div>
+                            </div>
+                            {% endif %}
                             {% if r.signed_version %}
                             <div class="small mt-2">
                                 <a href="https://chatstarapp.xyz/host-agreement/" target="_blank" rel="noopener" title="SHA-256: {{ r.signed_sha256 }}">已签 {{ r.signed_version }}</a>
@@ -222,10 +228,6 @@
                                 <span class="text-body-secondary">等待主播在 App 签署 {{ config.agreement_version }}</span>
                                 {% elif r.status == 'pending' and r.paypal_agreement_version and (r.signed_version != config.agreement_version or r.paypal_agreement_version != config.agreement_version or not r.paypal_email) %}
                                 <div class="text-body-secondary">协议或收款资料不再有效，请联系申请人撤回后重新提交。</div>
-                                <form action="{{ settlement_url }}/applications/{{ r.account_id }}" method="post">
-                                    {{ token() }}
-                                    <button type="submit" class="btn btn-outline-danger btn-sm" name="action" value="reject">拒绝</button>
-                                </form>
                                 {% elif (r.status in ('approved', 'paused') and not r.paypal_email) or (r.status == 'approved' and r.paypal_agreement_version != config.agreement_version) %}
                                 <span class="text-body-secondary">等待主播在 App 填写 PayPal 邮箱</span>
                                 {% elif r.status in ('pending', 'approved', 'active', 'paused') %}
@@ -239,10 +241,7 @@
                                         <label class="form-check-label" for="verify-{{ r.account_id }}">已核验 18+、本人身份和 PayPal 收款账户</label>
                                     </div>
                                     {% endif %}
-                                    <div class="d-flex flex-wrap gap-2">
-                                        <button type="submit" class="btn btn-primary btn-sm" name="action" value="approve">{{ '通过并开通' if r.paypal_agreement_version else '初审通过（旧申请）' }}</button>
-                                        <button type="submit" class="btn btn-outline-danger btn-sm" name="action" value="reject" formnovalidate>拒绝</button>
-                                    </div>
+                                    <button type="submit" class="btn btn-primary btn-sm" name="action" value="approve">{{ '通过并开通' if r.paypal_agreement_version else '初审通过（旧申请）' }}</button>
                                     {% elif r.status == 'active' %}
                                     <button type="submit" class="btn btn-outline-secondary btn-sm" name="action" value="pause">暂停接单</button>
                                     {% else %}
@@ -255,6 +254,19 @@
                                     {% endif %}
                                 </form>
                                 {% elif r.status not in ('closed', 'exiting') %}<span class="text-body-secondary">—</span>{% endif %}
+                                {% if r.status == 'pending' %}
+                                <details class="mt-2">
+                                    <summary class="text-danger">拒绝申请</summary>
+                                    <form action="{{ settlement_url }}/applications/{{ r.account_id }}" method="post" class="mt-2">
+                                        {{ token() }}
+                                        <label for="reject-{{ r.account_id }}" class="form-label mb-1">拒绝原因（选填）</label>
+                                        <textarea class="form-control form-control-sm mb-1" id="reject-{{ r.account_id }}"
+                                                  name="rejection_reason" maxlength="{{ rejection_reason_max }}" rows="3"></textarea>
+                                        <div class="form-text mb-2">申请人会收到系统消息，也可在 App 查看填写的原因。</div>
+                                        <button type="submit" class="btn btn-outline-danger btn-sm" name="action" value="reject">确认拒绝并通知</button>
+                                    </form>
+                                </details>
+                                {% endif %}
                                 {% if r.status in ('active', 'paused', 'closed', 'exiting') %}
                                 <details class="mt-2">
                                     <summary>{{ '退出结算' if r.status == 'exiting' else '结束合作' }}</summary>

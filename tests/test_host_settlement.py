@@ -35,7 +35,7 @@ class HostSettlementAdminTest(unittest.TestCase):
                 CREATE TABLE host_applications (account_id INTEGER PRIMARY KEY, user_id INTEGER, country TEXT,
                     languages TEXT, contact_email TEXT, paypal_email TEXT, status TEXT, updated_at TIMESTAMP, reviewed_by TEXT,
                     exit_requested_at TIMESTAMP, paypal_agreement_version TEXT,
-                    host_account_id INTEGER UNIQUE, host_user_id INTEGER UNIQUE);
+                    host_account_id INTEGER UNIQUE, host_user_id INTEGER UNIQUE, rejection_reason TEXT);
                 CREATE TABLE host_settlement_config (id INTEGER PRIMARY KEY, recruiting BOOLEAN, diamonds_per_usd INT,
                     agreement_version TEXT, call_share_bps INTEGER NOT NULL DEFAULT 5000,
                     gift_share_bps INTEGER NOT NULL DEFAULT 5000, agreement_draft TEXT);
@@ -46,7 +46,7 @@ class HostSettlementAdminTest(unittest.TestCase):
                     receiver_id INTEGER, msg_type TEXT, content TEXT, is_delivered BOOLEAN, is_read BOOLEAN,
                     replay_on_reconnect BOOLEAN DEFAULT FALSE, refresh_assets_on_delivery BOOLEAN DEFAULT FALSE,
                     created_time INTEGER);
-                CREATE TABLE app_users (id INTEGER PRIMARY KEY, user_id INTEGER, nickname TEXT,
+                CREATE TABLE app_users (id INTEGER PRIMARY KEY, user_id INTEGER, nickname TEXT, avatar TEXT,
                     is_review BOOLEAN, is_anchor BOOLEAN, is_real BOOLEAN, package_name TEXT, country TEXT,
                     created_time INTEGER, birthday INTEGER, age INTEGER, gender INTEGER, language_name TEXT,
                     language_code TEXT, balance INTEGER, total INTEGER, call_card_num INTEGER, match_card_num INTEGER,
@@ -61,10 +61,10 @@ class HostSettlementAdminTest(unittest.TestCase):
                 INSERT INTO host_settlement_config (id, recruiting, diamonds_per_usd, agreement_version)
                     VALUES (1, 1, 1000, 'v1');
                 INSERT INTO host_agreements VALUES ('v1', 'digest-v1', 'Test agreement', '2026-04-01 01:00:00');
-                INSERT INTO app_users (id, user_id, nickname, is_review, is_anchor, is_real, balance, follow_count)
-                    VALUES (12, 1234, 'Original User', 0, 0, 0, 500, 3);
+                INSERT INTO app_users (id, user_id, nickname, avatar, is_review, is_anchor, is_real, balance, follow_count)
+                    VALUES (12, 1234, 'Original User', 'uploads/original-avatar.jpg', 0, 0, 0, 500, 3);
                 INSERT INTO host_applications VALUES (12, 1234, 'Philippines', 'English', 'contact@example.org',
-                    'paypal@example.org', 'approved', '2026-04-01', NULL, NULL, NULL, NULL, NULL);
+                    'paypal@example.org', 'approved', '2026-04-01', NULL, NULL, NULL, NULL, NULL, NULL);
                 INSERT INTO host_payouts VALUES (1, 12, '2026-04', '2026-05-10', 1200, 'paypal@example.org',
                     'pending', NULL, NULL, NULL, NULL, 0);
                 INSERT INTO host_payouts VALUES (2, 12, '2026-05', '2026-06-10', 2000, 'paypal@example.org',
@@ -249,16 +249,17 @@ class HostSettlementAdminTest(unittest.TestCase):
         self.assertEqual(self.client.post(path, data=data).status_code, 303)
         self.assertEqual(self.client.post(path, data=data).status_code, 303)
         with sqlite3.connect(self.path) as db:
-            users = db.execute('SELECT user_id, nickname, is_anchor, is_real, balance, follow_count FROM app_users ORDER BY id').fetchall()
+            users = db.execute('SELECT user_id, nickname, avatar, is_anchor, is_real, balance, follow_count FROM app_users ORDER BY id').fetchall()
             self.assertEqual(len(users), 2)
-            self.assertEqual(users[0], (1234, 'Original User', 0, 0, 500, 3))
+            self.assertEqual(users[0], (1234, 'Original User', 'uploads/original-avatar.jpg', 0, 0, 500, 3))
             status, reviewer, owner_uid, host_uid = db.execute(
                 'SELECT status, reviewed_by, user_id, host_user_id FROM host_applications').fetchone()
             self.assertEqual((status, reviewer, owner_uid), ('active', 'test-admin', 1234))
-            self.assertEqual(users[1], (host_uid, f'Host {host_uid}', 1, 1, 0, 0))
+            self.assertEqual(users[1], (host_uid, 'Original User', 'uploads/original-avatar.jpg', 1, 1, 0, 0))
 
     def test_activation_skips_existing_and_reserved_ids_on_legacy_schema(self):
         with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE app_users SET nickname = ' ', avatar = NULL WHERE id = 12")
             db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'v1', 'digest-v1', '2026-04-02')")
             db.execute("UPDATE host_applications SET paypal_agreement_version = 'v1'")
             db.execute('INSERT INTO app_users (id, user_id) VALUES (45, 100000001), (46, 100000001)')
@@ -273,6 +274,49 @@ class HostSettlementAdminTest(unittest.TestCase):
                              [(1234,), (100000001,), (100000001,), (100000003,)])
             self.assertEqual(db.execute('SELECT status, host_user_id FROM host_applications WHERE account_id = 12').fetchone(),
                              ('active', 100000003))
+            self.assertEqual(db.execute('SELECT nickname, avatar FROM app_users WHERE user_id = 100000003').fetchone(),
+                             ('Host 100000003', None))
+
+    def test_reject_persists_reason_and_notifies_the_applicant_once(self):
+        base = '/admin/host-settlement'
+        endpoint = base + '/applications/12'
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE app_users SET language_code = 'zh-CN'")
+            db.execute("UPDATE host_applications SET status = 'pending', paypal_agreement_version = 'v1'")
+        page = self.client.get(base).text
+        self.assertIn('拒绝原因（选填）', page)  # Also available for an outdated application.
+        self.assertIn('maxlength="500"', page)
+        data = {'action': 'reject', 'csrf': self.csrf}
+        for value in ('过' * 501, 'bad\x00value'):
+            self.assertEqual(self.client.post(endpoint, data=data | {'rejection_reason': value}).status_code, 422)
+        reason = '请补充资料。\n<示例>'
+        data['rejection_reason'] = '  请补充资料。\r\n<示例>  '
+        self.assertEqual(self.client.post(endpoint, data=data).status_code, 303)
+        self.assertEqual(self.client.post(endpoint, data=data).status_code, 409)
+        page = self.client.get(base).text
+        self.assertIn('请补充资料。\n&lt;示例&gt;', page)
+        self.assertNotIn('name="rejection_reason"', page)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT status, rejection_reason FROM host_applications').fetchone(),
+                             ('rejected', reason))
+            self.assertEqual(db.execute('SELECT sender_id, receiver_id, msg_type, content, replay_on_reconnect, '
+                                        'is_delivered FROM chat_messages').fetchall(), [
+                (999999, 1234, 'text', f'你的主播申请未通过。可在 App 的「成为主播」页面查看审核结果。\n\n拒绝原因：{reason}', 1, 0),
+            ])
+
+    def test_reject_without_reason_still_notifies_the_applicant(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE host_applications SET status = 'pending'")
+        self.assertEqual(self.client.post('/admin/host-settlement/applications/12', data={
+            'action': 'reject', 'csrf': self.csrf, 'rejection_reason': '  ',
+        }).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT status, rejection_reason FROM host_applications').fetchone(),
+                             ('rejected', None))
+            receiver, content = db.execute('SELECT receiver_id, content FROM chat_messages').fetchone()
+            self.assertEqual(receiver, 1234)
+            self.assertIn('Your host application was not approved.', content)
+            self.assertNotIn('Reason:', content)
 
     def test_one_step_approval_provisions_and_notifies_original_account_once(self):
         with sqlite3.connect(self.path) as db:
@@ -444,11 +488,11 @@ class HostSettlementPostgresTest(unittest.IsolatedAsyncioTestCase):
         async with engine.begin() as db:
             for statement in (
                 f'CREATE SCHEMA {schema}',
-                'CREATE TABLE app_users (id INT PRIMARY KEY, user_id INT, is_anchor BOOL, is_review BOOL)',
+                'CREATE TABLE app_users (id INT PRIMARY KEY, user_id INT, is_anchor BOOL, is_review BOOL, language_code TEXT)',
                 '''CREATE TABLE host_applications (account_id INT PRIMARY KEY, user_id INT, host_account_id INT,
-                     host_user_id INT, status TEXT, updated_at TIMESTAMP, reviewed_by TEXT)''',
-                'INSERT INTO app_users VALUES (12, 1234, FALSE, FALSE), (45, 100000045, TRUE, FALSE)',
-                "INSERT INTO host_applications VALUES (12, 1234, 45, 100000045, 'active', NULL, NULL)",
+                     host_user_id INT, status TEXT, updated_at TIMESTAMP, reviewed_by TEXT, rejection_reason TEXT)''',
+                'INSERT INTO app_users VALUES (12, 1234, FALSE, FALSE, NULL), (45, 100000045, TRUE, FALSE, NULL)',
+                "INSERT INTO host_applications VALUES (12, 1234, 45, 100000045, 'active', NULL, NULL, NULL)",
             ):
                 await db.execute(text(statement))
 

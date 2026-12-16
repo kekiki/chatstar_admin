@@ -67,8 +67,9 @@
                                    {% if not config.agreement_version %}disabled{% endif %}>
                             <label for="settlement-recruiting" class="form-check-label fw-semibold">接收新的主播申请</label>
                             <div id="settlement-recruiting-help" class="form-text">{% if config.agreement_version %}
-                                App 当前展示 <a href="https://chatstarapp.xyz/host-agreement/{{ config.agreement_version }}/" target="_blank" rel="noopener">合作协议 {{ config.agreement_version }}</a>。
+                                App 当前展示 <a href="https://chatstarapp.xyz/host-agreement/" target="_blank" rel="noopener">合作协议 {{ config.agreement_version }}</a>。
                                 {% else %}尚未发布合作协议，App 暂不接收新申请。{% endif %}
+                                <a href="{{ settlement_url }}/agreement">编辑与发布协议</a>
                             </div>
                         </div>
                         <div class="row g-2 align-items-end">
@@ -99,9 +100,6 @@
                     </div>
                     <dl class="d-grid gap-2 small mb-0">
                         <div class="d-flex gap-3">
-                            <dt class="text-nowrap">收入分成</dt><dd class="mb-0">有效通话与礼物收入五五分成</dd>
-                        </div>
-                        <div class="d-flex gap-3">
                             <dt class="text-nowrap">出账门槛</dt><dd class="mb-0">扣费前累计满 $10，不足结转</dd>
                         </div>
                         <div class="d-flex gap-3">
@@ -112,6 +110,34 @@
             </div>
         </section>
     </div>
+    <section class="card mb-4" aria-labelledby="settlement-shares-title">
+        <div class="card-body">
+            <h3 class="h5 mb-3" id="settlement-shares-title">主播分成比例</h3>
+            <form action="{{ settlement_url }}/shares" method="post">
+                {{ token() }}
+                <div class="row g-2 mb-2">
+                    {% for kind, label in [('call', '通话'), ('gift', '礼物')] %}
+                    <div class="col-sm-4 col-lg-3">
+                        <label for="settlement-{{ kind }}-share" class="form-label small mb-1">{{ label }}分成</label>
+                        <div class="input-group">
+                            <input type="number" class="form-control" id="settlement-{{ kind }}-share" name="{{ kind }}_share_percent"
+                                   min="0" max="100" step="0.01" value="{{ config[kind ~ '_share_bps']|share_percent }}"
+                                   aria-describedby="settlement-shares-help" required>
+                            <span class="input-group-text" aria-hidden="true">%</span>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                <p id="settlement-shares-help" class="form-text mb-2">适用于所有参与 USD 结算的主播；只影响保存后扣费的有效通话计费段和礼物，不重算已记录的收入或账单。</p>
+                <div class="alert alert-warning py-2 mb-3 small">保存新比例不会更新协议或让主播重新签署；请先确认新比例与所有受影响主播适用的协议一致。</div>
+                <div class="form-check mb-3">
+                    <input type="checkbox" class="form-check-input" id="settlement-shares-confirmed" name="confirmed" value="true" required>
+                    <label class="form-check-label" for="settlement-shares-confirmed">已确认新比例与主播适用的合作协议一致</label>
+                </div>
+                <button type="submit" class="btn btn-primary">保存分成比例</button>
+            </form>
+        </div>
+    </section>
 
     <nav class="nav nav-tabs mb-3" aria-label="招募与结算记录">
         {% for key, item in tabs.items() %}
@@ -179,13 +205,13 @@
                             {{ badge(application_states, r.status) }}
                             {% if r.signed_version %}
                             <div class="small mt-2">
-                                <a href="https://chatstarapp.xyz/host-agreement/{{ r.signed_version }}/" target="_blank" rel="noopener" title="SHA-256: {{ r.signed_sha256 }}">已签 {{ r.signed_version }}</a>
+                                <a href="https://chatstarapp.xyz/host-agreement/" target="_blank" rel="noopener" title="SHA-256: {{ r.signed_sha256 }}">已签 {{ r.signed_version }}</a>
                                 <div class="text-body-secondary">{{ r.signed_at|signed_time }} (UTC+8)</div>
                             </div>
                             {% elif r.status == 'approved' %}
                             <div class="small text-body-secondary mt-2">待主播签署</div>
                             {% elif r.status in ('active', 'paused', 'exiting', 'exited') %}
-                            <div class="small text-body-secondary mt-2">无 App 签署记录</div>
+                            <div class="small text-body-secondary mt-2">无当前版本确认记录</div>
                             {% endif %}
                         </td>
                         <td>
@@ -320,6 +346,7 @@
                             <div class="settlement-detail">
                                 <div class="d-flex flex-wrap align-items-center gap-2 mb-1"><strong>#{{ r.id }}</strong>{{ badge(earning_kinds, r.kind) }}</div>
                                 <div>{{ r.source_key }}</div>
+                                <div class="text-body-secondary">入账比例 {{ r.share_bps|share_percent }}%</div>
                                 <div class="text-body-secondary">{{ r.recognized_at }} UTC</div>
                             </div>
                         </td>

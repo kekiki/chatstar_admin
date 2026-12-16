@@ -37,8 +37,9 @@ class HostSettlementAdminTest(unittest.TestCase):
                     exit_requested_at TIMESTAMP, paypal_agreement_version TEXT,
                     host_account_id INTEGER UNIQUE, host_user_id INTEGER UNIQUE);
                 CREATE TABLE host_settlement_config (id INTEGER PRIMARY KEY, recruiting BOOLEAN, diamonds_per_usd INT,
-                    agreement_version TEXT);
-                CREATE TABLE host_agreements (version TEXT PRIMARY KEY, sha256 TEXT);
+                    agreement_version TEXT, call_share_bps INTEGER NOT NULL DEFAULT 5000,
+                    gift_share_bps INTEGER NOT NULL DEFAULT 5000, agreement_draft TEXT);
+                CREATE TABLE host_agreements (version TEXT PRIMARY KEY, sha256 TEXT, body TEXT, published_at TIMESTAMP);
                 CREATE TABLE host_agreement_acceptances (account_id INTEGER, user_id INTEGER, version TEXT,
                     sha256 TEXT, accepted_at TIMESTAMP, PRIMARY KEY (account_id, user_id, version));
                 CREATE TABLE chat_messages (id INTEGER PRIMARY KEY, msg_no TEXT UNIQUE, sender_id INTEGER,
@@ -53,11 +54,13 @@ class HostSettlementAdminTest(unittest.TestCase):
                     call_price INTEGER, is_reward_received BOOLEAN);
                 CREATE TABLE host_earnings (id INTEGER PRIMARY KEY, account_id INTEGER, source_key TEXT UNIQUE,
                     kind TEXT, diamonds INTEGER, diamonds_per_usd INTEGER, usd_micros INTEGER,
-                    recognized_at TIMESTAMP, reversal_of INTEGER UNIQUE, refund_reference TEXT);
+                    recognized_at TIMESTAMP, reversal_of INTEGER UNIQUE, refund_reference TEXT,
+                    share_bps INTEGER NOT NULL DEFAULT 5000);
                 CREATE TABLE realtime_call_billing (session_id TEXT PRIMARY KEY, caller_id INTEGER, callee_id INTEGER,
                     opened BOOLEAN NOT NULL, finished BOOLEAN NOT NULL);
-                INSERT INTO host_settlement_config VALUES (1, 1, 1000, 'v1');
-                INSERT INTO host_agreements VALUES ('v1', 'digest-v1');
+                INSERT INTO host_settlement_config (id, recruiting, diamonds_per_usd, agreement_version)
+                    VALUES (1, 1, 1000, 'v1');
+                INSERT INTO host_agreements VALUES ('v1', 'digest-v1', 'Test agreement', '2026-04-01 01:00:00');
                 INSERT INTO app_users (id, user_id, nickname, is_review, is_anchor, is_real, balance, follow_count)
                     VALUES (12, 1234, 'Original User', 0, 0, 0, 500, 3);
                 INSERT INTO host_applications VALUES (12, 1234, 'Philippines', 'English', 'contact@example.org',
@@ -67,7 +70,7 @@ class HostSettlementAdminTest(unittest.TestCase):
                 INSERT INTO host_payouts VALUES (2, 12, '2026-05', '2026-06-10', 2000, 'paypal@example.org',
                     'pending', NULL, NULL, NULL, NULL, 0);
                 INSERT INTO host_earnings VALUES
-                    (1, 12, 'gift:1', 'gift', 100, 1000, 50000, '2026-05-01', NULL, NULL);''')
+                    (1, 12, 'gift:1', 'gift', 100, 1000, 50000, '2026-05-01', NULL, NULL, 5000);''')
         engine = create_async_engine(f'sqlite+aiosqlite:///{self.path}')
         self.addCleanup(lambda: asyncio.run(engine.dispose()))
         factory = async_sessionmaker(engine)
@@ -98,12 +101,103 @@ class HostSettlementAdminTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT recruiting, diamonds_per_usd FROM host_settlement_config').fetchone(),
                              (0, 1250))
 
+    def test_share_configuration_is_independent_and_requires_confirmation(self):
+        path = '/admin/host-settlement'
+        endpoint = path + '/shares'
+        html = self.client.get(path).text
+        self.assertIn('通话分成', html)
+        self.assertIn('礼物分成', html)
+        self.assertEqual(html.count('value="50.00"'), 2)
+        fields = {'csrf': self.csrf, 'call_share_percent': '32.75', 'gift_share_percent': '0'}
+        self.assertEqual(self.client.post(endpoint, data=fields).status_code, 422)
+        fields['confirmed'] = 'true'
+        for invalid in ('-1', '100.01', '0.001', 'NaN', '2e1', ''):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.client.post(endpoint, data={**fields, 'gift_share_percent': invalid}).status_code, 422)
+        self.assertEqual(self.client.post(endpoint, data={**fields, 'csrf': 'incorrect'}).status_code, 403)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT call_share_bps, gift_share_bps FROM host_settlement_config').fetchone(),
+                             (5000, 5000))
+
+        self.assertEqual(self.client.post(endpoint, data=fields).status_code, 303)
+        html = self.client.get(path).text
+        self.assertIn('value="32.75"', html)
+        self.assertIn('value="0.00"', html)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT recruiting, diamonds_per_usd, call_share_bps, gift_share_bps '
+                                        'FROM host_settlement_config').fetchone(), (1, 1000, 3275, 0))
+            self.assertEqual(db.execute('SELECT share_bps, usd_micros FROM host_earnings').fetchone(), (5000, 50000))
+
+    def test_agreement_editor_previews_then_replaces_publication_without_touching_settlement(self):
+        portal = '/admin/host-settlement'
+        endpoint = portal + '/agreement'
+        self.assertIn('编辑与发布协议', self.client.get(portal).text)
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'v1', 'digest-v1', '2026-04-01')")
+            db.execute('UPDATE host_settlement_config SET call_share_bps = 4500, gift_share_bps = 6000')
+        editor = self.client.get(endpoint)
+        self.assertEqual(editor.headers['Cache-Control'], 'no-store')
+        self.assertIn('Test agreement', editor.text)
+        self.assertNotIn('发布此草稿', editor.text)
+        draft_form = {'csrf': self.csrf, 'body': 'Draft A'}
+        self.assertEqual(self.client.post(endpoint + '/draft', data={**draft_form, 'csrf': 'wrong'}).status_code, 403)
+        for invalid in ('  \n ', '\x00', '中' * 33_334):
+            self.assertEqual(self.client.post(endpoint + '/draft', data={**draft_form, 'body': invalid}).status_code, 422)
+        saved = self.client.post(endpoint + '/draft', data=draft_form)
+        self.assertEqual((saved.status_code, saved.headers['location']), (303, endpoint + '#draft-preview'))
+        first_digest = hashlib.sha256(b'Draft A').hexdigest()
+        self.assertIn(first_digest, self.client.get(endpoint).text)
+        second = 'Draft B\n</textarea><script>alert(1)</script>'
+        self.assertEqual(self.client.post(endpoint + '/draft', data={**draft_form, 'body': second.replace('\n', '\r\n')}).status_code, 303)
+        preview = self.client.get(endpoint).text
+        self.assertIn('已保存的草稿预览', preview)
+        self.assertIn('Draft B\n&lt;/textarea&gt;&lt;script&gt;', preview)
+        self.assertNotIn('<script>alert(1)</script>', preview)
+        publish_form = {'csrf': self.csrf, 'draft_digest': first_digest}
+        self.assertEqual(self.client.post(endpoint + '/publish', data=publish_form).status_code, 409)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT version, body FROM host_agreements').fetchall(), [('v1', 'Test agreement')])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM host_agreement_acceptances').fetchone(), (1,))
+
+        digest = hashlib.sha256(second.encode()).hexdigest()
+        publish_form['draft_digest'] = digest
+        self.assertEqual(self.client.post(endpoint + '/publish', data={**publish_form, 'csrf': 'wrong'}).status_code, 403)
+        self.assertEqual(self.client.post(endpoint + '/publish', data=publish_form).status_code, 303)
+        self.assertEqual(self.client.post(endpoint + '/publish', data=publish_form).status_code, 409)
+        self.assertIn('查看已发布 v2', self.client.get(endpoint).text)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT version, body, sha256 FROM host_agreements').fetchall(), [('v2', second, digest)])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM host_agreement_acceptances').fetchone(), (0,))
+            self.assertEqual(db.execute('SELECT agreement_version, agreement_draft, recruiting, diamonds_per_usd, '
+                                        'call_share_bps, gift_share_bps FROM host_settlement_config').fetchone(),
+                             ('v2', None, 1, 1000, 4500, 6000))
+            self.assertEqual(db.execute('SELECT status FROM host_applications').fetchone(), ('approved',))
+            self.assertEqual(db.execute('SELECT usd_micros FROM host_earnings WHERE id=1').fetchone(), (50000,))
+
+    def test_first_agreement_starts_at_v1_without_opening_recruitment(self):
+        endpoint = '/admin/host-settlement/agreement'
+        with sqlite3.connect(self.path) as db:
+            db.execute('UPDATE host_settlement_config SET recruiting = FALSE, agreement_version = NULL')
+            db.execute('DELETE FROM host_agreements')
+        self.assertIn('尚未发布', self.client.get(endpoint).text)
+        body = 'First host agreement'
+        self.assertEqual(self.client.post(endpoint + '/draft', data={'csrf': self.csrf, 'body': body}).status_code, 303)
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        self.assertEqual(self.client.post(endpoint + '/publish', data={
+            'csrf': self.csrf, 'draft_digest': digest,
+        }).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT agreement_version, recruiting FROM host_settlement_config').fetchone(), ('v1', 0))
+
     def test_earnings_tab_preserves_search_on_pagination_and_renders_reversal(self):
         path = '/admin/host-settlement'
         earnings = path + '?tab=earnings&search=1234'
+        with sqlite3.connect(self.path) as db:
+            db.execute('UPDATE host_earnings SET share_bps = 2750, usd_micros = 27500')
         html = self.client.get(earnings).text
         self.assertIn('aria-current="page">收入与退款冲正', html)
         self.assertIn('gift:1', html)
+        self.assertIn('入账比例 27.50%', html)
         self.assertIn('登记冲正', html)
 
         response = self.client.post(path + '/earnings/1/reverse', data={
@@ -113,8 +207,11 @@ class HostSettlementAdminTest(unittest.TestCase):
         html = self.client.get(earnings).text
         self.assertIn('已冲正', html)
         self.assertIn('REFUND-001', html)
-        self.assertIn('-50000', html)
+        self.assertIn('-27500', html)
         self.assertNotIn('登记冲正</button>', html)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT share_bps, usd_micros FROM host_earnings WHERE reversal_of = 1').fetchone(),
+                             (2750, -27500))
 
         html = self.client.get(earnings + '&page=2').text
         self.assertIn('?tab=earnings&amp;search=1234&amp;page=1', html)
@@ -137,7 +234,7 @@ class HostSettlementAdminTest(unittest.TestCase):
         self.assertEqual(self.client.post(path, data=data).status_code, 409)  # PayPal not confirmed after signing.
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE host_applications SET paypal_agreement_version = 'v1'")
-            db.execute("INSERT INTO host_agreements VALUES ('v2', 'digest-v2')")
+            db.execute("INSERT INTO host_agreements (version, sha256) VALUES ('v2', 'digest-v2')")
             db.execute("UPDATE host_settlement_config SET agreement_version = 'v2'")
         self.assertEqual(self.client.post(path, data=data).status_code, 409)  # Signing v1 does not authorize v2.
         self.assertIn('等待主播在 App 签署 v2', self.client.get(portal).text)
@@ -189,7 +286,7 @@ class HostSettlementAdminTest(unittest.TestCase):
         self.assertEqual(self.client.post(path, data=fields | {'verified': 'false'}).status_code, 409)
         self.assertEqual(self.client.post(path, data=fields | {'paypal_email': 'stale@example.org'}).status_code, 409)
         with sqlite3.connect(self.path) as db:
-            db.execute("INSERT INTO host_agreements VALUES ('v2', 'digest-v2')")
+            db.execute("INSERT INTO host_agreements (version, sha256) VALUES ('v2', 'digest-v2')")
             db.execute("UPDATE host_settlement_config SET agreement_version = 'v2'")
         self.assertEqual(self.client.post(path, data=fields).status_code, 409)
         with sqlite3.connect(self.path) as db:
@@ -240,7 +337,7 @@ class HostSettlementAdminTest(unittest.TestCase):
             db.execute('UPDATE app_users SET is_anchor = TRUE, is_real = TRUE')
             db.execute("UPDATE host_payouts SET status = 'failed' WHERE id = 2")
             db.execute('UPDATE host_earnings SET usd_micros = 38400000')
-            db.execute("INSERT INTO host_earnings VALUES (2, 12, 'gift:2', 'gift', 1200, 1000, 600000, '2026-05-02', NULL, NULL)")
+            db.execute("INSERT INTO host_earnings VALUES (2, 12, 'gift:2', 'gift', 1200, 1000, 600000, '2026-05-02', NULL, NULL, 5000)")
             db.execute("INSERT INTO realtime_call_billing VALUES ('live', 222, 1234, TRUE, FALSE)")
 
         with patch('routers.host_settlement.now', return_value=datetime(2026, 5, 31, 16)):
@@ -292,7 +389,7 @@ class HostSettlementAdminTest(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO app_users (id,user_id,nickname,is_review,is_anchor,is_real) VALUES (45,100000045,'Independent',0,1,1)")
             db.execute("UPDATE host_applications SET host_account_id=45,host_user_id=100000045,status='exiting',exit_requested_at='2026-05-09'")
-            db.execute("INSERT INTO host_earnings VALUES (2,45,'gift:2','gift',8000,1000,4000000,'2026-05-09',NULL,NULL)")
+            db.execute("INSERT INTO host_earnings VALUES (2,45,'gift:2','gift',8000,1000,4000000,'2026-05-09',NULL,NULL,5000)")
         response = self.client.post('/admin/host-settlement/applications/12/exit',
                                     data={'action':'finalize','csrf':self.csrf,'confirmed':'true'})
         self.assertEqual(response.status_code, 303, response.text)

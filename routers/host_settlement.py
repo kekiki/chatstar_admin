@@ -26,13 +26,21 @@ Admin = Annotated[str, Depends(require_login)]
 DB = Annotated[AsyncSession, Depends(get_db)]
 SETTLEMENT_TZ = ZoneInfo('Asia/Shanghai')
 MICROS_PER_CENT = 10_000
+SHARE_PERCENT = re.compile(r'(?:[0-9]{1,3}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})')
+AGREEMENT_MAX_BYTES = 100_000
+AGREEMENT_URL = '/admin/host-settlement/agreement'
 
 
 def usd(cents):
     return format(Decimal(cents or 0) / 100, ',.2f')
 
 
+def share_percent(bps):
+    return format(Decimal(bps) / 100, '.2f')
+
+
 templates.env.filters['usd'] = usd
+templates.env.filters['share_percent'] = share_percent
 
 
 def now():
@@ -89,19 +97,17 @@ templates.env.filters['signed_time'] = signed_time
 async def index(request: Request, admin: Admin, db: DB,
                 tab: Literal['applications', 'payouts', 'earnings'] = 'applications',
                 page: int = Query(1, ge=1, le=10000), search: int | None = Query(None, ge=1)):
-    config = await row(db, 'SELECT * FROM host_settlement_config WHERE id = 1')
+    config = await row(db, '''SELECT recruiting, diamonds_per_usd, call_share_bps, gift_share_bps, agreement_version
+        FROM host_settlement_config WHERE id = 1''')
     limit = {'offset': (page - 1) * 50, 'search': search}
     queries = {
         'applications': '''SELECT a.*, u.nickname, h.nickname AS host_nickname,
             accepted.version AS signed_version, accepted.accepted_at AS signed_at,
             accepted.sha256 AS signed_sha256 FROM host_applications a
+            LEFT JOIN host_settlement_config c ON c.id = 1
+            LEFT JOIN host_agreements g ON g.version = c.agreement_version
             LEFT JOIN host_agreement_acceptances accepted ON accepted.account_id = a.account_id
-                AND accepted.user_id = a.user_id AND accepted.version = (
-                    SELECT record.version FROM host_agreement_acceptances record
-                    JOIN host_agreements g ON g.version = record.version AND g.sha256 = record.sha256
-                    WHERE record.account_id = a.account_id AND record.user_id = a.user_id
-                    ORDER BY record.accepted_at DESC LIMIT 1
-                )
+                AND accepted.user_id = a.user_id AND accepted.version = g.version AND accepted.sha256 = g.sha256
             LEFT JOIN app_users u ON a.account_id = u.id AND a.user_id = u.user_id
             LEFT JOIN app_users h ON h.id = a.host_account_id AND h.user_id = a.host_user_id
             WHERE (CAST(:search AS BIGINT) IS NULL OR a.user_id = :search OR a.host_user_id = :search)
@@ -124,6 +130,69 @@ async def index(request: Request, admin: Admin, db: DB,
     }, headers={'Cache-Control': 'no-store'})
 
 
+async def agreement_state(db):
+    return await row(db, '''SELECT c.agreement_version, c.agreement_draft, g.body AS published_body,
+        g.sha256 AS published_sha256, g.published_at FROM host_settlement_config c
+        LEFT JOIN host_agreements g ON g.version = c.agreement_version WHERE c.id = 1''')
+
+
+def agreement_digest(body):
+    return hashlib.sha256(body.encode('utf-8')).hexdigest()
+
+
+@router.get('/agreement')
+async def agreement_editor(request: Request, admin: Admin, db: DB):
+    state = await agreement_state(db)
+    draft = state['agreement_draft'] if state else None
+    return templates.TemplateResponse(request, 'host_agreement.html', {
+        'active_menu': 'host-settlement', 'state': state,
+        'csrf': csrf_token(request), 'agreement_url': AGREEMENT_URL, 'max_length': AGREEMENT_MAX_BYTES,
+        'draft_digest': agreement_digest(draft) if draft is not None else None,
+    }, headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/agreement/draft')
+async def save_agreement_draft(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
+                               body: str = Form(..., max_length=AGREEMENT_MAX_BYTES)):
+    check_csrf(request, csrf)
+    body = body.replace('\r\n', '\n').replace('\r', '\n').strip()
+    if not body or '\x00' in body or len(body.encode('utf-8')) > AGREEMENT_MAX_BYTES:
+        raise HTTPException(422, '请输入有效的协议正文，UTF-8 大小不能超过 100 KB')
+    await lock_config(db)
+    await db.execute(text('UPDATE host_settlement_config SET agreement_draft = :body WHERE id = 1'), {'body': body})
+    await db.commit()
+    return RedirectResponse(AGREEMENT_URL + '#draft-preview', status_code=303)
+
+
+@router.post('/agreement/publish')
+async def publish_agreement(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
+                            draft_digest: str = Form(..., pattern=r'^[0-9a-f]{64}$')):
+    check_csrf(request, csrf)
+    # Serialize with applicant consent and admin activation, which take the same config lock.
+    await lock_config(db)
+    state = await agreement_state(db)
+    body = state['agreement_draft']
+    if body is None or not hmac.compare_digest(agreement_digest(body), draft_digest):
+        raise HTTPException(409, '草稿已更新或已发布，请刷新页面并重新预览')
+    if body == state['published_body']:
+        raise HTTPException(409, '草稿与已发布正文一致，无需重新发布')
+    current = state['agreement_version']
+    number = int(current[1:]) + 1 if current else 1
+    if number > 99_999_999:
+        raise HTTPException(409, '协议版本号已达上限')
+    version = f'v{number}'
+    # Only retain consent for the current agreement. Do not touch applications, payments or split settings.
+    await db.execute(text('DELETE FROM host_agreement_acceptances'))
+    await db.execute(text('DELETE FROM host_agreements'))
+    await db.execute(text('''INSERT INTO host_agreements (version, body, sha256, published_at)
+        VALUES (:version, :body, :digest, :published_at)'''),
+        {'version': version, 'body': body, 'digest': draft_digest, 'published_at': now()})
+    await db.execute(text('''UPDATE host_settlement_config SET agreement_version = :version, agreement_draft = NULL
+        WHERE id = 1'''), {'version': version})
+    await db.commit()
+    return RedirectResponse(AGREEMENT_URL, status_code=303)
+
+
 @router.post('/config')
 async def configure(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
                     recruiting: bool = Form(False), diamonds_per_usd: int | None = Form(None, ge=1, le=1_000_000_000)):
@@ -135,6 +204,28 @@ async def configure(request: Request, admin: Admin, db: DB, csrf: str = Form(...
     await db.execute(text('''UPDATE host_settlement_config SET recruiting = :recruiting,
         diamonds_per_usd = COALESCE(:rate, diamonds_per_usd) WHERE id = 1'''),
         {'recruiting': recruiting, 'rate': diamonds_per_usd})
+    await db.commit()
+    return redirect('applications')
+
+
+def parse_share_bps(value):
+    if not SHARE_PERCENT.fullmatch(value) or (bps := int(Decimal(value) * 100)) > 10_000:
+        raise HTTPException(422, '主播分成须为 0–100% 的数字，最多两位小数')
+    return bps
+
+
+@router.post('/shares')
+async def configure_shares(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
+                           call_share_percent: str = Form(..., max_length=6),
+                           gift_share_percent: str = Form(..., max_length=6),
+                           confirmed: bool = Form(False)):
+    check_csrf(request, csrf)
+    call_bps, gift_bps = parse_share_bps(call_share_percent), parse_share_bps(gift_share_percent)
+    if not confirmed:
+        raise HTTPException(422, '请先确认新比例与主播适用的合作协议一致')
+    await lock_config(db)
+    await db.execute(text('''UPDATE host_settlement_config SET call_share_bps = :call,
+        gift_share_bps = :gift WHERE id = 1'''), {'call': call_bps, 'gift': gift_bps})
     await db.commit()
     return redirect('applications')
 
@@ -369,10 +460,10 @@ async def reverse(earning_id: int, request: Request, admin: Admin, db: DB, csrf:
         raise HTTPException(409, '退出结算已锁定，请先人工核对，不要改动已出账金额')
     try:
         await db.execute(text('''INSERT INTO host_earnings (account_id, source_key, kind, diamonds,
-            diamonds_per_usd, usd_micros, recognized_at, reversal_of, refund_reference)
-            VALUES (:account, :key, 'refund', :diamonds, :rate, :amount, :now, :original, :ref)'''),
+            diamonds_per_usd, share_bps, usd_micros, recognized_at, reversal_of, refund_reference)
+            VALUES (:account, :key, 'refund', :diamonds, :rate, :share, :amount, :now, :original, :ref)'''),
             {'account': hit['account_id'], 'key': f'refund:{earning_id}', 'diamonds': -hit['diamonds'],
-             'rate': hit['diamonds_per_usd'], 'amount': -hit['usd_micros'], 'now': now(),
+             'rate': hit['diamonds_per_usd'], 'share': hit['share_bps'], 'amount': -hit['usd_micros'], 'now': now(),
              'original': earning_id, 'ref': refund_reference})
         await db.commit()
     except IntegrityError:

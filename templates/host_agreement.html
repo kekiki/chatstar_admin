@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block content %}
+<main class="container-fluid px-0" style="max-width: 70rem">
+    <a href="/admin/host-settlement" class="small">返回主播招募与结算</a>
+    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-start mt-2 mb-4">
+        <div>
+            <h2 class="mb-1">主播合作协议</h2>
+            <p class="text-body-secondary mb-0">保存草稿并预览，确认后再发布。官网和 App 使用同一份已发布正文。</p>
+        </div>
+        {% if state and state.published_body is not none %}
+        <a href="https://chatstarapp.xyz/host-agreement/" class="btn btn-outline-primary" target="_blank" rel="noopener">查看已发布 {{ state.agreement_version }}</a>
+        {% endif %}
+    </div>
+    {% if not state %}
+    <div class="alert alert-warning">结算配置未初始化，请先启动配套 API。</div>
+    {% else %}
+    <section class="card mb-4" aria-labelledby="agreement-editor-title">
+        <div class="card-body">
+            <h3 id="agreement-editor-title" class="h5 mb-1">编辑正文</h3>
+            <p class="small text-body-secondary mb-3">
+                {% if state.published_at %}当前版本 {{ state.agreement_version }} · {{ state.published_at|signed_time }} (UTC+8)
+                {% else %}尚未发布{% endif %}
+            </p>
+            <form method="post" action="{{ agreement_url }}/draft">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <label for="agreement-body" class="form-label">协议正文（纯文本）</label>
+                <textarea id="agreement-body" name="body" rows="16" dir="auto" class="form-control mb-3"
+                          maxlength="{{ max_length }}" required>{{ state.agreement_draft if state.agreement_draft is not none else state.published_body or '' }}</textarea>
+                <button class="btn btn-primary" type="submit">保存草稿并预览</button>
+            </form>
+        </div>
+    </section>
+    {% if draft_digest %}
+    <section id="draft-preview" class="card mb-4" aria-labelledby="agreement-preview-title">
+        <div class="card-body">
+            <h3 id="agreement-preview-title" class="h5 mb-2">已保存的草稿预览</h3>
+            <p class="small text-body-secondary">这里展示即将发布的内容。编辑框里未保存的改动不会发布。</p>
+            <div class="border rounded bg-body-tertiary p-3 mb-3" dir="auto"
+                 style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow-y: auto">{{ state.agreement_draft }}</div>
+            {% if draft_digest == state.published_sha256 %}
+            <div class="text-body-secondary">草稿与已发布正文一致，无需重新发布。</div>
+            {% else %}
+            <div class="alert alert-warning py-2 small">发布会替换现有协议并清除旧签署记录。尚未开通的申请人需确认当前版本；已开通的主播、分成比例和账单不改变。</div>
+            <form method="post" action="{{ agreement_url }}/publish">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="draft_digest" value="{{ draft_digest }}">
+                <button class="btn btn-success" type="submit">发布此草稿</button>
+            </form>
+            {% endif %}
+        </div>
+    </section>
+    {% endif %}
+    {% endif %}
+</main>
+{% endblock %}

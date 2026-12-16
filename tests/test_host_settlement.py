@@ -38,7 +38,8 @@ class HostSettlementAdminTest(unittest.TestCase):
                     host_account_id INTEGER UNIQUE, host_user_id INTEGER UNIQUE, rejection_reason TEXT);
                 CREATE TABLE host_settlement_config (id INTEGER PRIMARY KEY, recruiting BOOLEAN, diamonds_per_usd INT,
                     agreement_version TEXT, call_share_bps INTEGER NOT NULL DEFAULT 5000,
-                    gift_share_bps INTEGER NOT NULL DEFAULT 5000, agreement_draft TEXT);
+                    gift_share_bps INTEGER NOT NULL DEFAULT 5000, agreement_draft TEXT,
+                    net_revenue_bps INTEGER NOT NULL DEFAULT 10000);
                 CREATE TABLE host_agreements (version TEXT PRIMARY KEY, sha256 TEXT, body TEXT, published_at TIMESTAMP);
                 CREATE TABLE host_agreement_acceptances (account_id INTEGER, user_id INTEGER, version TEXT,
                     sha256 TEXT, accepted_at TIMESTAMP, PRIMARY KEY (account_id, user_id, version));
@@ -55,7 +56,7 @@ class HostSettlementAdminTest(unittest.TestCase):
                 CREATE TABLE host_earnings (id INTEGER PRIMARY KEY, account_id INTEGER, source_key TEXT UNIQUE,
                     kind TEXT, diamonds INTEGER, diamonds_per_usd INTEGER, usd_micros INTEGER,
                     recognized_at TIMESTAMP, reversal_of INTEGER UNIQUE, refund_reference TEXT,
-                    share_bps INTEGER NOT NULL DEFAULT 5000);
+                    share_bps INTEGER NOT NULL DEFAULT 5000, net_revenue_bps INTEGER NOT NULL DEFAULT 10000);
                 CREATE TABLE realtime_call_billing (session_id TEXT PRIMARY KEY, caller_id INTEGER, callee_id INTEGER,
                     opened BOOLEAN NOT NULL, finished BOOLEAN NOT NULL);
                 INSERT INTO host_settlement_config (id, recruiting, diamonds_per_usd, agreement_version)
@@ -70,7 +71,7 @@ class HostSettlementAdminTest(unittest.TestCase):
                 INSERT INTO host_payouts VALUES (2, 12, '2026-05', '2026-06-10', 2000, 'paypal@example.org',
                     'pending', NULL, NULL, NULL, NULL, 0);
                 INSERT INTO host_earnings VALUES
-                    (1, 12, 'gift:1', 'gift', 100, 1000, 50000, '2026-05-01', NULL, NULL, 5000);''')
+                    (1, 12, 'gift:1', 'gift', 100, 1000, 50000, '2026-05-01', NULL, NULL, 5000, 10000);''')
         engine = create_async_engine(f'sqlite+aiosqlite:///{self.path}')
         self.addCleanup(lambda: asyncio.run(engine.dispose()))
         factory = async_sessionmaker(engine)
@@ -107,26 +108,31 @@ class HostSettlementAdminTest(unittest.TestCase):
         html = self.client.get(path).text
         self.assertIn('通话分成', html)
         self.assertIn('礼物分成', html)
+        self.assertIn('渠道净收入系数', html)
+        self.assertIn('value="100.00"', html)
         self.assertEqual(html.count('value="50.00"'), 2)
-        fields = {'csrf': self.csrf, 'call_share_percent': '32.75', 'gift_share_percent': '0'}
+        fields = {'csrf': self.csrf, 'call_share_percent': '32.75', 'gift_share_percent': '0', 'net_revenue_percent': '85'}
         self.assertEqual(self.client.post(endpoint, data=fields).status_code, 422)
         fields['confirmed'] = 'true'
-        for invalid in ('-1', '100.01', '0.001', 'NaN', '2e1', ''):
-            with self.subTest(invalid=invalid):
-                self.assertEqual(self.client.post(endpoint, data={**fields, 'gift_share_percent': invalid}).status_code, 422)
+        for field in ('gift_share_percent', 'net_revenue_percent'):
+            for invalid in ('-1', '100.01', '0.001', 'NaN', '2e1', ''):
+                with self.subTest(field=field, invalid=invalid):
+                    self.assertEqual(self.client.post(endpoint, data={**fields, field: invalid}).status_code, 422)
         self.assertEqual(self.client.post(endpoint, data={**fields, 'csrf': 'incorrect'}).status_code, 403)
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute('SELECT call_share_bps, gift_share_bps FROM host_settlement_config').fetchone(),
-                             (5000, 5000))
+            self.assertEqual(db.execute('SELECT call_share_bps, gift_share_bps, net_revenue_bps '
+                                        'FROM host_settlement_config').fetchone(), (5000, 5000, 10000))
 
         self.assertEqual(self.client.post(endpoint, data=fields).status_code, 303)
         html = self.client.get(path).text
         self.assertIn('value="32.75"', html)
         self.assertIn('value="0.00"', html)
+        self.assertIn('value="85.00"', html)
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute('SELECT recruiting, diamonds_per_usd, call_share_bps, gift_share_bps '
-                                        'FROM host_settlement_config').fetchone(), (1, 1000, 3275, 0))
-            self.assertEqual(db.execute('SELECT share_bps, usd_micros FROM host_earnings').fetchone(), (5000, 50000))
+            self.assertEqual(db.execute('SELECT recruiting, diamonds_per_usd, call_share_bps, gift_share_bps, '
+                                        'net_revenue_bps FROM host_settlement_config').fetchone(), (1, 1000, 3275, 0, 8500))
+            self.assertEqual(db.execute('SELECT share_bps, net_revenue_bps, usd_micros FROM host_earnings').fetchone(),
+                             (5000, 10000, 50000))
 
     def test_agreement_editor_previews_then_replaces_publication_without_touching_settlement(self):
         portal = '/admin/host-settlement'
@@ -193,11 +199,13 @@ class HostSettlementAdminTest(unittest.TestCase):
         path = '/admin/host-settlement'
         earnings = path + '?tab=earnings&search=1234'
         with sqlite3.connect(self.path) as db:
-            db.execute('UPDATE host_earnings SET share_bps = 2750, usd_micros = 27500')
+            db.execute('UPDATE host_settlement_config SET net_revenue_bps = 7000')
+            db.execute('UPDATE host_earnings SET share_bps = 2750, net_revenue_bps = 8500, usd_micros = 23375')
         html = self.client.get(earnings).text
         self.assertIn('aria-current="page">收入与退款冲正', html)
         self.assertIn('gift:1', html)
         self.assertIn('入账比例 27.50%', html)
+        self.assertIn('渠道净收入系数 85.00%', html)
         self.assertIn('登记冲正', html)
 
         response = self.client.post(path + '/earnings/1/reverse', data={
@@ -207,11 +215,11 @@ class HostSettlementAdminTest(unittest.TestCase):
         html = self.client.get(earnings).text
         self.assertIn('已冲正', html)
         self.assertIn('REFUND-001', html)
-        self.assertIn('-27500', html)
+        self.assertIn('-23375', html)
         self.assertNotIn('登记冲正</button>', html)
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute('SELECT share_bps, usd_micros FROM host_earnings WHERE reversal_of = 1').fetchone(),
-                             (2750, -27500))
+            self.assertEqual(db.execute('SELECT share_bps, net_revenue_bps, usd_micros '
+                                        'FROM host_earnings WHERE reversal_of = 1').fetchone(), (2750, 8500, -23375))
 
         html = self.client.get(earnings + '&page=2').text
         self.assertIn('?tab=earnings&amp;search=1234&amp;page=1', html)
@@ -381,7 +389,7 @@ class HostSettlementAdminTest(unittest.TestCase):
             db.execute('UPDATE app_users SET is_anchor = TRUE, is_real = TRUE')
             db.execute("UPDATE host_payouts SET status = 'failed' WHERE id = 2")
             db.execute('UPDATE host_earnings SET usd_micros = 38400000')
-            db.execute("INSERT INTO host_earnings VALUES (2, 12, 'gift:2', 'gift', 1200, 1000, 600000, '2026-05-02', NULL, NULL, 5000)")
+            db.execute("INSERT INTO host_earnings VALUES (2, 12, 'gift:2', 'gift', 1200, 1000, 600000, '2026-05-02', NULL, NULL, 5000, 10000)")
             db.execute("INSERT INTO realtime_call_billing VALUES ('live', 222, 1234, TRUE, FALSE)")
 
         with patch('routers.host_settlement.now', return_value=datetime(2026, 5, 31, 16)):
@@ -433,7 +441,7 @@ class HostSettlementAdminTest(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO app_users (id,user_id,nickname,is_review,is_anchor,is_real) VALUES (45,100000045,'Independent',0,1,1)")
             db.execute("UPDATE host_applications SET host_account_id=45,host_user_id=100000045,status='exiting',exit_requested_at='2026-05-09'")
-            db.execute("INSERT INTO host_earnings VALUES (2,45,'gift:2','gift',8000,1000,4000000,'2026-05-09',NULL,NULL,5000)")
+            db.execute("INSERT INTO host_earnings VALUES (2,45,'gift:2','gift',8000,1000,4000000,'2026-05-09',NULL,NULL,5000,10000)")
         response = self.client.post('/admin/host-settlement/applications/12/exit',
                                     data={'action':'finalize','csrf':self.csrf,'confirmed':'true'})
         self.assertEqual(response.status_code, 303, response.text)

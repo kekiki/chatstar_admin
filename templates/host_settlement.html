@@ -127,7 +127,17 @@
                         </div>
                     </div>
                     {% endfor %}
+                    <div class="col-sm-4 col-lg-3">
+                        <label for="settlement-net-revenue" class="form-label small mb-1">渠道净收入系数</label>
+                        <div class="input-group">
+                            <input type="number" class="form-control" id="settlement-net-revenue" name="net_revenue_percent"
+                                   min="0" max="100" step="0.01" value="{{ config.net_revenue_bps|share_percent }}"
+                                   aria-describedby="settlement-net-revenue-help settlement-shares-help" required>
+                            <span class="input-group-text" aria-hidden="true">%</span>
+                        </div>
+                    </div>
                 </div>
+                <p id="settlement-net-revenue-help" class="form-text mb-2">默认 100%（不折减）。假设渠道扣 15%，填 85；扣 30%，填 70。钻石折算为 USD 后，先乘此系数，再乘通话或礼物分成比例。系数用于估算，不代表逐笔实际到账；如果钻石折算率已按净额设定，请保留 100%，避免重复扣减。</p>
                 <p id="settlement-shares-help" class="form-text mb-2">适用于所有参与 USD 结算的主播；只影响保存后扣费的有效通话计费段和礼物，不重算已记录的收入或账单。</p>
                 <div class="alert alert-warning py-2 mb-3 small">保存新比例不会更新协议或让主播重新签署；请先确认新比例与所有受影响主播适用的协议一致。</div>
                 <div class="form-check mb-3">
@@ -359,6 +369,7 @@
                                 <div class="d-flex flex-wrap align-items-center gap-2 mb-1"><strong>#{{ r.id }}</strong>{{ badge(earning_kinds, r.kind) }}</div>
                                 <div>{{ r.source_key }}</div>
                                 <div class="text-body-secondary">入账比例 {{ r.share_bps|share_percent }}%</div>
+                                <div class="text-body-secondary">渠道净收入系数 {{ r.net_revenue_bps|share_percent }}%</div>
                                 <div class="text-body-secondary">{{ r.recognized_at }} UTC</div>
                             </div>
                         </td>

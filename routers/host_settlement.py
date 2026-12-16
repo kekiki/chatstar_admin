@@ -98,7 +98,8 @@ templates.env.filters['signed_time'] = signed_time
 async def index(request: Request, admin: Admin, db: DB,
                 tab: Literal['applications', 'payouts', 'earnings'] = 'applications',
                 page: int = Query(1, ge=1, le=10000), search: int | None = Query(None, ge=1)):
-    config = await row(db, '''SELECT recruiting, diamonds_per_usd, call_share_bps, gift_share_bps, agreement_version
+    config = await row(db, '''SELECT recruiting, diamonds_per_usd, call_share_bps, gift_share_bps, net_revenue_bps,
+        agreement_version
         FROM host_settlement_config WHERE id = 1''')
     limit = {'offset': (page - 1) * 50, 'search': search}
     queries = {
@@ -210,9 +211,9 @@ async def configure(request: Request, admin: Admin, db: DB, csrf: str = Form(...
     return redirect('applications')
 
 
-def parse_share_bps(value):
+def parse_share_bps(value, label='主播分成'):
     if not SHARE_PERCENT.fullmatch(value) or (bps := int(Decimal(value) * 100)) > 10_000:
-        raise HTTPException(422, '主播分成须为 0–100% 的数字，最多两位小数')
+        raise HTTPException(422, f'{label}须为 0–100% 的数字，最多两位小数')
     return bps
 
 
@@ -220,14 +221,17 @@ def parse_share_bps(value):
 async def configure_shares(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
                            call_share_percent: str = Form(..., max_length=6),
                            gift_share_percent: str = Form(..., max_length=6),
+                           net_revenue_percent: str = Form(..., max_length=6),
                            confirmed: bool = Form(False)):
     check_csrf(request, csrf)
     call_bps, gift_bps = parse_share_bps(call_share_percent), parse_share_bps(gift_share_percent)
+    net_bps = parse_share_bps(net_revenue_percent, '渠道净收入系数')
     if not confirmed:
         raise HTTPException(422, '请先确认新比例与主播适用的合作协议一致')
     await lock_config(db)
     await db.execute(text('''UPDATE host_settlement_config SET call_share_bps = :call,
-        gift_share_bps = :gift WHERE id = 1'''), {'call': call_bps, 'gift': gift_bps})
+        gift_share_bps = :gift, net_revenue_bps = :net WHERE id = 1'''),
+        {'call': call_bps, 'gift': gift_bps, 'net': net_bps})
     await db.commit()
     return redirect('applications')
 
@@ -479,10 +483,11 @@ async def reverse(earning_id: int, request: Request, admin: Admin, db: DB, csrf:
         raise HTTPException(409, '退出结算已锁定，请先人工核对，不要改动已出账金额')
     try:
         await db.execute(text('''INSERT INTO host_earnings (account_id, source_key, kind, diamonds,
-            diamonds_per_usd, share_bps, usd_micros, recognized_at, reversal_of, refund_reference)
-            VALUES (:account, :key, 'refund', :diamonds, :rate, :share, :amount, :now, :original, :ref)'''),
+            diamonds_per_usd, share_bps, net_revenue_bps, usd_micros, recognized_at, reversal_of, refund_reference)
+            VALUES (:account, :key, 'refund', :diamonds, :rate, :share, :net, :amount, :now, :original, :ref)'''),
             {'account': hit['account_id'], 'key': f'refund:{earning_id}', 'diamonds': -hit['diamonds'],
-             'rate': hit['diamonds_per_usd'], 'share': hit['share_bps'], 'amount': -hit['usd_micros'], 'now': now(),
+             'rate': hit['diamonds_per_usd'], 'share': hit['share_bps'], 'net': hit['net_revenue_bps'],
+             'amount': -hit['usd_micros'], 'now': now(),
              'original': earning_id, 'ref': refund_reference})
         await db.commit()
     except IntegrityError:

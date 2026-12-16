@@ -41,6 +41,10 @@ class HostSettlementAdminTest(unittest.TestCase):
                 CREATE TABLE host_agreements (version TEXT PRIMARY KEY, sha256 TEXT);
                 CREATE TABLE host_agreement_acceptances (account_id INTEGER, user_id INTEGER, version TEXT,
                     sha256 TEXT, accepted_at TIMESTAMP, PRIMARY KEY (account_id, user_id, version));
+                CREATE TABLE chat_messages (id INTEGER PRIMARY KEY, msg_no TEXT UNIQUE, sender_id INTEGER,
+                    receiver_id INTEGER, msg_type TEXT, content TEXT, is_delivered BOOLEAN, is_read BOOLEAN,
+                    replay_on_reconnect BOOLEAN DEFAULT FALSE, refresh_assets_on_delivery BOOLEAN DEFAULT FALSE,
+                    created_time INTEGER);
                 CREATE TABLE app_users (id INTEGER PRIMARY KEY, user_id INTEGER, nickname TEXT,
                     is_review BOOLEAN, is_anchor BOOLEAN, is_real BOOLEAN, package_name TEXT, country TEXT,
                     created_time INTEGER, birthday INTEGER, age INTEGER, gender INTEGER, language_name TEXT,
@@ -172,6 +176,40 @@ class HostSettlementAdminTest(unittest.TestCase):
                              [(1234,), (100000001,), (100000001,), (100000003,)])
             self.assertEqual(db.execute('SELECT status, host_user_id FROM host_applications WHERE account_id = 12').fetchone(),
                              ('active', 100000003))
+
+    def test_one_step_approval_provisions_and_notifies_original_account_once(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE app_users SET language_code = 'zh-CN'")
+            db.execute("UPDATE host_applications SET status = 'pending', paypal_agreement_version = 'v1'")
+            db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'v1', 'digest-v1', '2026-04-02')")
+        base = '/admin/host-settlement'
+        path = base + '/applications/12'
+        fields = {'action': 'approve', 'csrf': self.csrf, 'paypal_email': 'paypal@example.org', 'verified': 'true'}
+        self.assertIn('通过并开通', self.client.get(base).text)
+        self.assertEqual(self.client.post(path, data=fields | {'verified': 'false'}).status_code, 409)
+        self.assertEqual(self.client.post(path, data=fields | {'paypal_email': 'stale@example.org'}).status_code, 409)
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO host_agreements VALUES ('v2', 'digest-v2')")
+            db.execute("UPDATE host_settlement_config SET agreement_version = 'v2'")
+        self.assertEqual(self.client.post(path, data=fields).status_code, 409)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT status FROM host_applications').fetchall(), [('pending',)])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM app_users').fetchone(), (1,))
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_messages').fetchone(), (0,))
+            db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'v2', 'digest-v2', '2026-04-03')")
+            db.execute("UPDATE host_applications SET paypal_agreement_version = 'v2'")
+        for _ in range(2):
+            self.assertEqual(self.client.post(path, data=fields).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            state = db.execute('SELECT a.status, h.is_anchor, h.is_real FROM host_applications a '
+                               'JOIN app_users h ON a.host_account_id=h.id AND a.host_user_id=h.user_id').fetchall()
+            self.assertEqual(state, [('active', 1, 1)])
+            messages = db.execute('SELECT sender_id, receiver_id, content, replay_on_reconnect, refresh_assets_on_delivery '
+                                  'FROM chat_messages').fetchall()
+            self.assertEqual(len(messages), 1)
+            sender, receiver, content, replay, refresh = messages[0]
+            self.assertEqual((sender, receiver, replay, refresh), (999999, 1234, 1, 0))
+            self.assertIn('主播号已开通', content)
 
     def test_initial_approval_does_not_create_a_host(self):
         with sqlite3.connect(self.path) as db:

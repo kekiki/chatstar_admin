@@ -194,15 +194,28 @@
                                 <span class="text-body-secondary">等待公布合作协议</span>
                                 {% elif r.status == 'approved' and r.signed_version != config.agreement_version %}
                                 <span class="text-body-secondary">等待主播在 App 签署 {{ config.agreement_version }}</span>
+                                {% elif r.status == 'pending' and r.paypal_agreement_version and (r.signed_version != config.agreement_version or r.paypal_agreement_version != config.agreement_version or not r.paypal_email) %}
+                                <div class="text-body-secondary">协议或收款资料不再有效，请联系申请人撤回后重新提交。</div>
+                                <form action="{{ settlement_url }}/applications/{{ r.account_id }}" method="post">
+                                    {{ token() }}
+                                    <button type="submit" class="btn btn-outline-danger btn-sm" name="action" value="reject">拒绝</button>
+                                </form>
                                 {% elif (r.status in ('approved', 'paused') and not r.paypal_email) or (r.status == 'approved' and r.paypal_agreement_version != config.agreement_version) %}
                                 <span class="text-body-secondary">等待主播在 App 填写 PayPal 邮箱</span>
                                 {% elif r.status in ('pending', 'approved', 'active', 'paused') %}
                                 <form action="{{ settlement_url }}/applications/{{ r.account_id }}" method="post">
                                     {{ token() }}
                                     {% if r.status == 'pending' %}
+                                    {% if r.paypal_agreement_version %}
+                                    <input type="hidden" name="paypal_email" value="{{ r.paypal_email }}">
+                                    <div class="form-check mb-2">
+                                        <input type="checkbox" class="form-check-input" id="verify-{{ r.account_id }}" name="verified" value="true" required>
+                                        <label class="form-check-label" for="verify-{{ r.account_id }}">已核验 18+、本人身份和 PayPal 收款账户</label>
+                                    </div>
+                                    {% endif %}
                                     <div class="d-flex flex-wrap gap-2">
-                                        <button type="submit" class="btn btn-primary btn-sm" name="action" value="approve">初审通过</button>
-                                        <button type="submit" class="btn btn-outline-danger btn-sm" name="action" value="reject">拒绝</button>
+                                        <button type="submit" class="btn btn-primary btn-sm" name="action" value="approve">{{ '通过并开通' if r.paypal_agreement_version else '初审通过（旧申请）' }}</button>
+                                        <button type="submit" class="btn btn-outline-danger btn-sm" name="action" value="reject" formnovalidate>拒绝</button>
                                     </div>
                                     {% elif r.status == 'active' %}
                                     <button type="submit" class="btn btn-outline-secondary btn-sm" name="action" value="pause">暂停接单</button>

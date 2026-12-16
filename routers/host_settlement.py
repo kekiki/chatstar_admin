@@ -6,6 +6,7 @@ import hmac
 import re
 from secrets import randbelow
 from typing import Annotated, Literal
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
@@ -16,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
+from models.message import ChatMessage, SYSTEM_USER_ID
 from routers.auth import require_login
 
 router = APIRouter(prefix='/admin/host-settlement')
@@ -167,17 +169,22 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
     check_csrf(request, csrf)
     if db.get_bind().dialect.name == 'sqlite':
         await db.execute(text('UPDATE app_users SET is_anchor = is_anchor WHERE id = :id'), {'id': account_id})
-    user = await row(db, 'SELECT id, user_id, is_anchor, is_review FROM app_users WHERE id = :id' + lock(db), id=account_id)
+    user = await row(db, 'SELECT id, user_id, is_anchor, is_review, language_code FROM app_users WHERE id = :id' + lock(db), id=account_id)
     app = await row(db, 'SELECT * FROM host_applications WHERE account_id = :id' + lock(db), id=account_id)
     if not app or not user or user['user_id'] != app['user_id']:
         raise HTTPException(404, '主播账号不存在')
     transitions = {'approve': ('pending', 'approved'), 'reject': ('pending', 'rejected'),
                    'activate': ('approved', 'active'), 'pause': ('active', 'paused'), 'resume': ('paused', 'active')}
     before, after = transitions[action]
-    if action == 'activate' and app['status'] == 'active' and app['host_account_id']:
+    if action in ('approve', 'activate') and app['status'] == 'active' and app['host_account_id']:
         return redirect('applications')  # Idempotent after successful provisioning.
     if app['status'] != before:
         raise HTTPException(409, '申请状态已变化，请刷新后重试')
+    # Only applications submitted by the old form go through legacy pre-approval.
+    one_step = action == 'approve' and app['paypal_agreement_version'] is not None
+    provisioning = one_step or action == 'activate'
+    if provisioning:
+        after = 'active'
     if action in ('pause', 'resume') and app['host_account_id'] is not None:
         # Gift and RTC billing lock the hosted profile, not the credential owner.
         # Hold that same lock until the status change commits.
@@ -185,31 +192,42 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
                          id=app['host_account_id'], uid=app['host_user_id'])
         if action == 'resume' and (not host or not host['is_anchor']):
             raise HTTPException(409, '独立主播号不存在')
-    if action in ('activate', 'resume'):
+    if provisioning or action == 'resume':
         await lock_config(db)
         config = await row(db, 'SELECT diamonds_per_usd, agreement_version FROM host_settlement_config WHERE id = 1')
         if not config or not config['diamonds_per_usd']:
             raise HTTPException(409, '请先设置钻石 / USD 记账比例')
-        if action == 'activate':
+        if provisioning:
             version = config['agreement_version']
             if not await row(db, '''SELECT s.version FROM host_agreement_acceptances s
                     JOIN host_agreements g ON g.version = s.version AND g.sha256 = s.sha256
                     WHERE s.account_id = :id AND s.user_id = :user_id AND s.version = :version''',
                              id=account_id, user_id=app['user_id'], version=version):
-                raise HTTPException(409, '主播必须先在 App 中同意当前版本合作协议')
+                raise HTTPException(409, '申请未签署当前版本合作协议，请联系申请人确认')
             if app['paypal_agreement_version'] != version:
-                raise HTTPException(409, '请主播在签署当前版本协议后填写或重新确认 PayPal 邮箱')
+                raise HTTPException(409, 'PayPal 收款确认与当前版本协议不一致，请联系申请人确认')
         if not verified or not app['paypal_email'] or app['paypal_email'] != paypal_email:
             raise HTTPException(409, '请核验年龄、本人身份和当前 PayPal 收款账号后再开通')
-        if user['is_review'] or (action == 'activate' and user['is_anchor']):
+        if user['is_review'] or (provisioning and user['is_anchor']):
             raise HTTPException(409, '不能把审核账号或现有主播通过该入口首次开通')
-        if action == 'activate':
+        if provisioning:
             if app['host_account_id'] is not None:
                 raise HTTPException(409, '该申请已绑定主播号')
             host_id, host_uid = await new_host_identity(db, account_id, app)
             await db.execute(text('''UPDATE host_applications SET host_account_id = :host_id,
                 host_user_id = :host_uid WHERE account_id = :id'''),
                 {'id': account_id, 'host_id': host_id, 'host_uid': host_uid})
+            # Write the inbox message in the same transaction as activation. The
+            # API worker delivers it after commit, including on a later reconnect.
+            content = (
+                '你的主播申请已通过，主播号已开通。可在「我的」切换主播身份，或打开「成为主播」查看结果。'
+                if (user['language_code'] or '').lower().startswith('zh') else
+                'Your host application was approved and your host profile is active. '
+                'Go to Me to switch profiles or open Become a Host to view the result.'
+            )
+            db.add(ChatMessage(msg_no=uuid4().hex, sender_id=SYSTEM_USER_ID, receiver_id=app['user_id'],
+                               msg_type='text', content=content, created_time=int(datetime.now(timezone.utc).timestamp()),
+                               replay_on_reconnect=True))
         elif app['host_account_id'] is None:
             await db.execute(text('UPDATE app_users SET is_anchor = TRUE, is_real = TRUE WHERE id = :id'),
                              {'id': account_id})

@@ -116,6 +116,6 @@ async def delete_app_review(
     review_item = result.scalar_one_or_none()
     if not review_item:
         return {"code": 404, "msg": "审核配置不存在"}
-    db.delete(review_item)
+    await db.delete(review_item)
     await db.commit()
     return {"code": 200, "msg": "删除成功"}

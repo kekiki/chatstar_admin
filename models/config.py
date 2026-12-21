@@ -19,4 +19,12 @@ class PackagePaymentChannels(Base):
     package_name = Column(String(100), primary_key=True)
     mode = Column(String(16), nullable=False)
     channels = Column(JSON(none_as_null=True))
+    channel_rewards = Column(JSON(none_as_null=True))
+
+
+class PaymentChannelLogo(Base):
+    __tablename__ = 'payment_channel_logos'
+
+    channel = Column(String(64), primary_key=True)
+    icon_url = Column(String(2048), nullable=False)
 

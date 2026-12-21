@@ -15,7 +15,7 @@ with patch.dict(os.environ, {
     from auth import create_access_token
     from database import Base, _upgrade_package_payment_channels, get_db
     from models import AppList, AppUser, ChatMessage, PayOrder, Product, Transaction
-    from models.config import PackagePaymentChannels
+    from models.config import PackagePaymentChannels, PaymentChannelLogo
     from routers.app_config import router as config_router
     from routers.order import router
 
@@ -75,12 +75,15 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
             row = await db.get(PackagePaymentChannels, 'test.package')
             self.assertEqual(row.channels, ['paypal'])
         for channels in (['paypal', 'google_play'], ['paypal'], []):
-            saved = await self.client.post(path, data={'package_name': 'com.example.abtest', 'action': 'save', 'channels': channels})
+            saved = await self.client.post(path, data={'package_name': 'com.example.abtest', 'action': 'save',
+                                                       'channels': channels, 'reward_paypal': '25'})
             self.assertEqual(saved.status_code, 303, saved.text)
             async with self.sessions() as db:
                 row = await db.get(PackagePaymentChannels, 'com.example.abtest')
                 self.assertEqual(row.channels, channels)
-                self.assertIsNone(await db.get(PackagePaymentChannels, 'test.package'))
+                self.assertEqual(row.channel_rewards, {'paypal': 25})
+                other = await db.get(PackagePaymentChannels, 'test.package')
+                self.assertIsNone(other.channel_rewards)
             if len(channels) == 2:
                 page = await self.client.get('/admin/app_config')
                 self.assertEqual(page.status_code, 200)
@@ -100,6 +103,36 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 422, response.text)
         async with self.sessions() as db:
             self.assertIsNone(await db.get(PackagePaymentChannels, 'com.example.abtest'))
+
+    async def test_channel_logo_is_previewed_and_can_be_cleared(self):
+        path = '/admin/app_config/payment_channel_logo'
+        url = 'https://example.test/payments/logo.png'
+        response = await self.client.post(path, data={'channel': 'paypal', 'icon_url': url})
+        self.assertEqual(response.status_code, 303, response.text)
+        page = await self.client.get('/admin/app_config')
+        self.assertIn(f'value="{url}" data-logo-url', page.text)
+        self.assertIn('data-logo-preview', page.text)
+
+        for invalid_url in ('http://example.test/logo.png', 'https://user@example.test/logo.png',
+                            'https://example.test:8443/logo.png'):
+            response = await self.client.post(path, data={'channel': 'paypal', 'icon_url': invalid_url})
+            self.assertEqual(response.status_code, 422)
+        response = await self.client.post(path, data={'channel': 'paypal', 'icon_url': ''})
+        self.assertEqual(response.status_code, 303, response.text)
+        async with self.sessions() as db:
+            self.assertIsNone(await db.get(PaymentChannelLogo, 'paypal'))
+
+    async def test_external_channel_reward_requires_a_nonnegative_integer(self):
+        path = '/admin/app_config/payment_channels'
+        data = {'package_name': 'com.example.abtest', 'action': 'save', 'channels': ['paypal']}
+        for invalid_reward in ('-1', '1.5', '1000001'):
+            response = await self.client.post(path, data=data | {'reward_paypal': invalid_reward})
+            self.assertEqual(response.status_code, 422, response.text)
+        response = await self.client.post(path, data=data | {'reward_paypal': '', 'reward_google_play': '99'})
+        self.assertEqual(response.status_code, 303, response.text)
+        async with self.sessions() as db:
+            row = await db.get(PackagePaymentChannels, 'com.example.abtest')
+            self.assertEqual(row.channel_rewards, {'paypal': 0})
 
     async def test_admin_migrates_saved_channel_modes(self):
         engine = create_async_engine('sqlite+aiosqlite://')

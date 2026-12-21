@@ -175,37 +175,51 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
         created = await self.client.post('/admin/api/add_product', json=data | {'channel_rewards': {'paypal': 25}})
         self.assertEqual(created.status_code, 200, created.text)
         product_id = created.json()['product']['id']
-        other = await self.client.post('/admin/api/add_product', json=data | {'sku': 'large', 'channel_rewards': {'paypal': 90}})
-        self.assertEqual(other.json()['product']['channel_rewards'], {'paypal': 90})
+        large_reward = {'paypal': 1_000_001}
+        other = await self.client.post('/admin/api/add_product', json=data | {'sku': 'large', 'channel_rewards': large_reward})
+        self.assertEqual(other.status_code, 200, other.text)
+        self.assertEqual(other.json()['product']['channel_rewards'], large_reward)
         page = await self.client.get('/admin/product')
         self.assertEqual(page.status_code, 200)
         self.assertIn('data-reward-channel="paypal"', page.text)
+        self.assertNotRegex(page.text, r'<input id="(?:add|edit)-reward-paypal"[^>]*\bmax=')
         self.assertIn('PayPal：25', page.text)
-        self.assertIn('PayPal：90', page.text)
+        self.assertIn('PayPal：1000001', page.text)
 
         path = '/admin/api/update_product'
         data |= {'id': product_id}
         kept = await self.client.put(path, json=data)
         self.assertEqual(kept.json()['product']['channel_rewards'], {'paypal': 25})
-        updated = await self.client.put(path, json=data | {'channel_rewards': {'paypal': 30}})
-        self.assertEqual(updated.json()['product']['channel_rewards'], {'paypal': 30})
+        updated = await self.client.put(path, json=data | {'channel_rewards': large_reward})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()['product']['channel_rewards'], large_reward)
         cleared = await self.client.put(path, json=data | {'channel_rewards': {}})
         self.assertEqual(cleared.json()['product']['channel_rewards'], {})
         self.assertEqual(cleared.json()['product']['reward_diamonds'], 10)
         async with self.sessions() as db:
             self.assertIsNone((await db.get(Product, product_id)).channel_rewards)
-            self.assertEqual((await db.get(Product, other.json()['product']['id'])).channel_rewards, {'paypal': 90})
+            self.assertEqual((await db.get(Product, other.json()['product']['id'])).channel_rewards, large_reward)
 
     async def test_product_channel_rewards_reject_invalid_values_and_channels(self):
         path = '/admin/api/add_product'
         data = {'package_name': 'com.example.abtest', 'sku': 'small'}
-        for invalid_reward in (-1, 1.5, 1000001, True, '25'):
+        for invalid_reward in (-1, 1.5, True, '25'):
             response = await self.client.post(path, json=data | {'channel_rewards': {'paypal': invalid_reward}})
             self.assertEqual(response.status_code, 422, response.text)
-        for invalid_fields in ({'channel_rewards': {'google_play': 25}}, {'channel_rewards': {'unknown': 25}},
-                               {'channel_rewards': {'paypal': 25}, 'type': 1}):
+        for invalid_fields in ({'channel_rewards': {'google_play': 25}}, {'channel_rewards': {'unknown': 25}}):
             response = await self.client.post(path, json=data | invalid_fields)
             self.assertEqual(response.json()['code'], 400, response.text)
+
+    async def test_can_configure_external_rewards_for_first_recharge_and_vip(self):
+        for product_type, reward in ((1, 25), (2, 75)):
+            result = await self.client.post('/admin/api/add_product', json={
+                'package_name': 'com.example.abtest', 'sku': 'shared', 'type': product_type,
+                'channel_rewards': {'paypal': reward},
+            })
+            self.assertEqual(result.json()['product']['channel_rewards'], {'paypal': reward})
+        page = await self.client.get('/admin/product')
+        self.assertIn('PayPal：25', page.text)
+        self.assertIn('PayPal：75', page.text)
 
     async def test_admin_adds_product_rewards_to_existing_table(self):
         engine = create_async_engine('sqlite+aiosqlite://')

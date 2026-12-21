@@ -3,8 +3,8 @@
 <h2 class="mb-3">支付渠道</h2>
 <div class="card mb-4">
     <div class="card-body">
-        <h5 class="card-title">钻石充值渠道</h5>
-        <p class="text-muted">按包名勾选渠道，上下移动调整展示顺序。未配置默认 Google Play；取消所有勾选并保存会暂停普通钻石充值。首充和 VIP 不受影响。</p>
+        <h5 class="card-title">商品支付渠道</h5>
+        <p class="text-muted">按包名配置普通钻石、首充和 VIP 的支付渠道及顺序。未配置默认 Google Play；取消所有勾选并保存会暂停新购买。第三方渠道只显示支持的商品。</p>
         <p class="text-muted">Logo 按渠道共用。从 R2 的 <code>defaults/channels/</code> 选择 PNG、JPG 或 WebP，上传新图后刷新页面。各渠道赠送的钻石请在<a href="/admin/product">商品配置</a>中按商品设置。</p>
         {% if icon_error %}
         <div class="alert alert-warning" role="status">{{ icon_error }} 已保存的图标不会改变。</div>

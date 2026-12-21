@@ -3,7 +3,7 @@
 <div class="mb-3" data-channel-rewards>
     {% for channel, title in external_channels.items() %}
     <label for="{{ prefix }}-reward-{{ channel }}">奖励钻石（{{ title }}）</label>
-    <input id="{{ prefix }}-reward-{{ channel }}" type="number" min="0" max="{{ max_channel_reward }}" step="1"
+    <input id="{{ prefix }}-reward-{{ channel }}" type="number" min="0" step="1"
            class="form-control mb-2" data-reward-channel="{{ channel }}" placeholder="0">
     {% endfor %}
     <div class="form-text">按商品、渠道分别配置，留空为 0，不叠加 Google Play 奖励。</div>
@@ -86,12 +86,10 @@
                     <td class="small-cell">{{ item.vip_days or 0 }}</td>
                     <td>
                         <div>Google Play：{{ item.reward_diamonds or 0 }}</div>
-                        {% if item.type == 0 %}
                         {% for channel, title in external_channels.items() %}
                         {% set reward = (item.channel_rewards or {}).get(channel, 0) %}
                         {% if reward %}<div>{{ title }}：{{ reward }}</div>{% endif %}
                         {% endfor %}
-                        {% endif %}
                     </td>
                     <td class="small-cell">
                         {% if item.type == 0 %}
@@ -311,16 +309,6 @@
 setupModalEnter('addProductModal', 'submitAddProduct');
 setupModalEnter('editProductModal', 'submitEditProduct');
 
-function updateChannelRewardFields(form) {
-    const isNormal = form.find('[name=type]').val() === '0';
-    form.find('[data-channel-rewards]').prop('hidden', !isNormal);
-    form.find('[data-reward-channel]').prop('disabled', !isNormal);
-}
-
-$('#addProductType, #editProductType').on('change', function () {
-    updateChannelRewardFields($(this.form));
-});
-
 $(".edit-product-btn").click(function(){
     const btn = $(this);
     $("#editProductId").val(btn.attr("data-id"));
@@ -335,7 +323,6 @@ $(".edit-product-btn").click(function(){
     form.find('[data-reward-channel]').each(function () {
         this.value = rewards[this.dataset.rewardChannel] ?? '';
     });
-    updateChannelRewardFields(form);
     $("#editDiscount").val(btn.attr("data-discount"));
     $("#editCurrencyCode").val(btn.attr("data-currency-code"));
     $("#editCurrencyPrice").val(btn.attr("data-currency-price"));

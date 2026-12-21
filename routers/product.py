@@ -13,17 +13,14 @@ from routers.payment_channels import EXTERNAL_CHANNEL_LABELS
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
-MAX_CHANNEL_REWARD = 1_000_000
-ChannelReward = Annotated[int, Field(strict=True, ge=0, le=MAX_CHANNEL_REWARD)]
+ChannelReward = Annotated[int, Field(strict=True, ge=0)]
 
 
-def channel_rewards_error(rewards: dict[str, int] | None, product_type: int) -> str | None:
+def channel_rewards_error(rewards: dict[str, int] | None) -> str | None:
     if not rewards:
         return None
     if rewards.keys() - EXTERNAL_CHANNEL_LABELS.keys():
         return "奖励钻石包含无效的第三方支付渠道"
-    if product_type != 0:
-        return "仅普通钻石商品支持配置第三方渠道奖励"
 
 @router.get("/admin/product", response_class=HTMLResponse)
 async def product_list(
@@ -59,7 +56,6 @@ async def product_list(
         "apps": apps,
         "page_data": page_data,
         "external_channels": EXTERNAL_CHANNEL_LABELS,
-        "max_channel_reward": MAX_CHANNEL_REWARD,
         "keyword": keyword
     })
 
@@ -89,7 +85,7 @@ async def add_product(
         return {"code": 400, "msg": "请填写应用包名"}
     if not sku:
         return {"code": 400, "msg": "请填写SKU"}
-    if error := channel_rewards_error(channel_rewards, type):
+    if error := channel_rewards_error(channel_rewards):
         return {"code": 400, "msg": error}
     
     new_product = models.Product(
@@ -158,7 +154,7 @@ async def update_product(
     product = result.scalar_one_or_none()
     if not product:
         return {"code": 404, "msg": "商品不存在"}
-    if error := channel_rewards_error(channel_rewards, type):
+    if error := channel_rewards_error(channel_rewards):
         return {"code": 400, "msg": error}
     
     if package_name:
@@ -173,7 +169,7 @@ async def update_product(
         product.reward_diamonds = reward_diamonds
     if type is not None:
         product.type = type
-    if product.type != 0 or channel_rewards is not None:
+    if channel_rewards is not None:
         product.channel_rewards = channel_rewards or None
     if discount is not None:
         product.discount = discount

@@ -19,7 +19,6 @@ class PackagePaymentChannels(Base):
     package_name = Column(String(100), primary_key=True)
     mode = Column(String(16), nullable=False)
     channels = Column(JSON(none_as_null=True))
-    channel_rewards = Column(JSON(none_as_null=True))
 
 
 class PaymentChannelLogo(Base):

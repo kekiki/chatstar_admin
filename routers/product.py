@@ -1,14 +1,29 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Request, Depends, Query, Body
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import Field
 from sqlalchemy import select, or_, cast, String
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from tools import get_page_params, paginate_query
 import models
+from routers.payment_channels import EXTERNAL_CHANNEL_LABELS
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
+MAX_CHANNEL_REWARD = 1_000_000
+ChannelReward = Annotated[int, Field(strict=True, ge=0, le=MAX_CHANNEL_REWARD)]
+
+
+def channel_rewards_error(rewards: dict[str, int] | None, product_type: int) -> str | None:
+    if not rewards:
+        return None
+    if rewards.keys() - EXTERNAL_CHANNEL_LABELS.keys():
+        return "奖励钻石包含无效的第三方支付渠道"
+    if product_type != 0:
+        return "仅普通钻石商品支持配置第三方渠道奖励"
 
 @router.get("/admin/product", response_class=HTMLResponse)
 async def product_list(
@@ -43,6 +58,8 @@ async def product_list(
         "active_menu": "product",
         "apps": apps,
         "page_data": page_data,
+        "external_channels": EXTERNAL_CHANNEL_LABELS,
+        "max_channel_reward": MAX_CHANNEL_REWARD,
         "keyword": keyword
     })
 
@@ -54,6 +71,7 @@ async def add_product(
     diamonds: int = Body(0),
     vip_days: int = Body(0),
     reward_diamonds: int = Body(0),
+    channel_rewards: dict[str, ChannelReward] | None = Body(None),
     type: int = Body(0),
     discount: int = Body(100),
     currency_code: str = Body("USD"),
@@ -71,6 +89,8 @@ async def add_product(
         return {"code": 400, "msg": "请填写应用包名"}
     if not sku:
         return {"code": 400, "msg": "请填写SKU"}
+    if error := channel_rewards_error(channel_rewards, type):
+        return {"code": 400, "msg": error}
     
     new_product = models.Product(
         package_name=package_name,
@@ -78,6 +98,7 @@ async def add_product(
         diamonds=diamonds,
         vip_days=vip_days,
         reward_diamonds=reward_diamonds,
+        channel_rewards=channel_rewards or None,
         type=type,
         discount=discount,
         currency_code=currency_code,
@@ -99,6 +120,7 @@ async def add_product(
             "diamonds": new_product.diamonds,
             "vip_days": new_product.vip_days,
             "reward_diamonds": new_product.reward_diamonds,
+            "channel_rewards": new_product.channel_rewards or {},
             "type": new_product.type,
             "discount": new_product.discount,
             "currency_code": new_product.currency_code,
@@ -118,6 +140,7 @@ async def update_product(
     diamonds: int = Body(0),
     vip_days: int = Body(0),
     reward_diamonds: int = Body(0),
+    channel_rewards: dict[str, ChannelReward] | None = Body(None),
     type: int = Body(0),
     discount: int = Body(100),
     currency_code: str = Body("USD"),
@@ -135,6 +158,8 @@ async def update_product(
     product = result.scalar_one_or_none()
     if not product:
         return {"code": 404, "msg": "商品不存在"}
+    if error := channel_rewards_error(channel_rewards, type):
+        return {"code": 400, "msg": error}
     
     if package_name:
         product.package_name = package_name
@@ -148,6 +173,8 @@ async def update_product(
         product.reward_diamonds = reward_diamonds
     if type is not None:
         product.type = type
+    if product.type != 0 or channel_rewards is not None:
+        product.channel_rewards = channel_rewards or None
     if discount is not None:
         product.discount = discount
     if currency_code:
@@ -173,6 +200,7 @@ async def update_product(
             "diamonds": product.diamonds,
             "vip_days": product.vip_days,
             "reward_diamonds": product.reward_diamonds,
+            "channel_rewards": product.channel_rewards or {},
             "type": product.type,
             "discount": product.discount,
             "currency_code": product.currency_code,

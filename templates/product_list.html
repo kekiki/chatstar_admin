@@ -1,4 +1,14 @@
 {% extends "base.html" %}
+{% macro channel_reward_fields(prefix) %}
+<div class="mb-3" data-channel-rewards>
+    {% for channel, title in external_channels.items() %}
+    <label for="{{ prefix }}-reward-{{ channel }}">奖励钻石（{{ title }}）</label>
+    <input id="{{ prefix }}-reward-{{ channel }}" type="number" min="0" max="{{ max_channel_reward }}" step="1"
+           class="form-control mb-2" data-reward-channel="{{ channel }}" placeholder="0">
+    {% endfor %}
+    <div class="form-text">按商品、渠道分别配置，留空为 0，不叠加 Google Play 奖励。</div>
+</div>
+{% endmacro %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h2>商品配置列表</h2>
@@ -48,7 +58,7 @@
                     <th>SKU</th>
                     <th>钻石</th>
                     <th>VIP天数</th>
-                    <th>奖励钻石（Google Play）</th>
+                    <th>奖励钻石</th>
                     <th>商品类型</th>
                     <th>折扣</th>
                     <th>货币</th>
@@ -74,7 +84,15 @@
                     <td class="ellipsis-cell" title="{{ item.sku or '-' }}">{{ item.sku or '-' }}</td>
                     <td class="small-cell">{{ item.diamonds or 0 }}</td>
                     <td class="small-cell">{{ item.vip_days or 0 }}</td>
-                    <td class="small-cell">{{ item.reward_diamonds or 0 }}</td>
+                    <td>
+                        <div>Google Play：{{ item.reward_diamonds or 0 }}</div>
+                        {% if item.type == 0 %}
+                        {% for channel, title in external_channels.items() %}
+                        {% set reward = (item.channel_rewards or {}).get(channel, 0) %}
+                        {% if reward %}<div>{{ title }}：{{ reward }}</div>{% endif %}
+                        {% endfor %}
+                        {% endif %}
+                    </td>
                     <td class="small-cell">
                         {% if item.type == 0 %}
                         <span class="badge bg-info">钻石</span>
@@ -100,6 +118,7 @@
                                 data-diamonds="{{ item.diamonds or 0 }}"
                                 data-vip-days="{{ item.vip_days or 0 }}"
                                 data-reward-diamonds="{{ item.reward_diamonds or 0 }}"
+                                data-channel-rewards='{{ (item.channel_rewards or {})|tojson }}'
                                 data-product-type="{{ item.type or 0 }}"
                                 data-discount="{{ item.discount or 100 }}"
                                 data-currency-code="{{ item.currency_code or 'USD' }}"
@@ -174,6 +193,7 @@
                             <option value="2">VIP</option>
                         </select>
                     </div>
+                    {{ channel_reward_fields('add') }}
                     <div class="mb-3">
                         <label>折扣（如75代表七五折）</label>
                         <input type="number" name="discount" id="addDiscount" class="form-control" value="100">
@@ -252,6 +272,7 @@
                             <option value="2">VIP</option>
                         </select>
                     </div>
+                    {{ channel_reward_fields('edit') }}
                     <div class="mb-3">
                         <label>折扣（如75代表七五折）</label>
                         <input type="number" name="discount" id="editDiscount" class="form-control" value="100">
@@ -290,6 +311,16 @@
 setupModalEnter('addProductModal', 'submitAddProduct');
 setupModalEnter('editProductModal', 'submitEditProduct');
 
+function updateChannelRewardFields(form) {
+    const isNormal = form.find('[name=type]').val() === '0';
+    form.find('[data-channel-rewards]').prop('hidden', !isNormal);
+    form.find('[data-reward-channel]').prop('disabled', !isNormal);
+}
+
+$('#addProductType, #editProductType').on('change', function () {
+    updateChannelRewardFields($(this.form));
+});
+
 $(".edit-product-btn").click(function(){
     const btn = $(this);
     $("#editProductId").val(btn.attr("data-id"));
@@ -299,6 +330,12 @@ $(".edit-product-btn").click(function(){
     $("#editVipDays").val(btn.attr("data-vip-days"));
     $("#editRewardDiamonds").val(btn.attr("data-reward-diamonds"));
     $("#editProductType").val(btn.attr("data-product-type"));
+    const form = $('#editProductForm');
+    const rewards = JSON.parse(btn.attr('data-channel-rewards'));
+    form.find('[data-reward-channel]').each(function () {
+        this.value = rewards[this.dataset.rewardChannel] ?? '';
+    });
+    updateChannelRewardFields(form);
     $("#editDiscount").val(btn.attr("data-discount"));
     $("#editCurrencyCode").val(btn.attr("data-currency-code"));
     $("#editCurrencyPrice").val(btn.attr("data-currency-price"));
@@ -309,12 +346,18 @@ $(".edit-product-btn").click(function(){
 })
 
 function getProductFormValues(form) {
+    const channelRewards = {};
+    for (const field of form.find('[data-reward-channel]:enabled')) {
+        if (!field.reportValidity()) return null;
+        if (field.value !== '') channelRewards[field.dataset.rewardChannel] = field.valueAsNumber;
+    }
     return {
         package_name: form.find("[name=package_name]").val(),
         sku: form.find("[name=sku]").val(),
         diamonds: parseInt(form.find("[name=diamonds]").val()) || 0,
         vip_days: parseInt(form.find("[name=vip_days]").val()) || 0,
         reward_diamonds: parseInt(form.find("[name=reward_diamonds]").val()) || 0,
+        channel_rewards: channelRewards,
         type: parseInt(form.find("[name=type]").val()) || 0,
         discount: parseInt(form.find("[name=discount]").val()) || 100,
         currency_code: form.find("[name=currency_code]").val(),
@@ -328,6 +371,7 @@ function getProductFormValues(form) {
 $("#submitEditProduct").click(function(){
     const form = $("#editProductForm");
     const v = getProductFormValues(form);
+    if (!v) return;
     v.id = parseInt(form.find("[name=id]").val());
     if (!v.package_name) { showToast("请选择所属应用", "warning"); return; }
     if (!v.sku) { showToast("请填写SKU", "warning"); return; }
@@ -339,6 +383,7 @@ $("#submitEditProduct").click(function(){
 $("#submitAddProduct").click(function(){
     const form = $("#addProductForm");
     const v = getProductFormValues(form);
+    if (!v) return;
     if (!v.package_name) { showToast("请选择所属应用", "warning"); return; }
     if (!v.sku) { showToast("请填写SKU", "warning"); return; }
     apiRequest("/admin/api/add_product", "POST", v, {

@@ -13,11 +13,13 @@ with patch.dict(os.environ, {
     **{f'R2_{name}': 'test' for name in ('ACCESS_KEY', 'SECRET_KEY', 'ACCOUNT_ID', 'BUCKET_NAME', 'ENDPOINT', 'PUBLIC_DOMAIN')},
 }):
     from auth import create_access_token
-    from database import Base, _upgrade_package_payment_channels, get_db
+    from database import Base, _upgrade_package_payment_channels, _upgrade_product_channel_rewards, get_db
     from models import AppList, AppUser, ChatMessage, PayOrder, Product, Transaction
     from models.config import PackagePaymentChannels, PaymentChannelLogo
     from routers.app_config import router as config_router
     from routers.order import router
+    from routers.payment_channels import router as payment_channels_router
+    from routers.product import router as product_router
 
 
 class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
@@ -35,6 +37,8 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
         app = FastAPI()
         app.include_router(router)
         app.include_router(config_router)
+        app.include_router(payment_channels_router)
+        app.include_router(product_router)
         app.dependency_overrides[get_db] = session_override
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
@@ -67,7 +71,7 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
         await self.assert_order_and_wallet(0, 5, 10, [])
 
     async def test_payment_channels_are_saved_by_package_and_can_reset(self):
-        path = '/admin/app_config/payment_channels'
+        path = '/admin/payment_channels'
         saved_other_package = await self.client.post(
             path, data={'package_name': 'test.package', 'action': 'save', 'channels': ['paypal']})
         self.assertEqual(saved_other_package.status_code, 303)
@@ -76,27 +80,31 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row.channels, ['paypal'])
         for channels in (['paypal', 'google_play'], ['paypal'], []):
             saved = await self.client.post(path, data={'package_name': 'com.example.abtest', 'action': 'save',
-                                                       'channels': channels, 'reward_paypal': '25'})
+                                                       'channels': channels})
             self.assertEqual(saved.status_code, 303, saved.text)
             async with self.sessions() as db:
                 row = await db.get(PackagePaymentChannels, 'com.example.abtest')
                 self.assertEqual(row.channels, channels)
-                self.assertEqual(row.channel_rewards, {'paypal': 25})
                 other = await db.get(PackagePaymentChannels, 'test.package')
-                self.assertIsNone(other.channel_rewards)
+                self.assertEqual(other.channels, ['paypal'])
             if len(channels) == 2:
-                page = await self.client.get('/admin/app_config')
+                page = await self.client.get(path)
                 self.assertEqual(page.status_code, 200)
                 package_input = 'name="package_name" type="hidden" value="com.example.abtest"'
                 test_form = page.text.split(package_input, 1)[1].split('</form>', 1)[0]
                 self.assertLess(test_form.index('value="paypal" checked'), test_form.index('value="google_play" checked'))
         cleared = await self.client.post(path, data={'package_name': 'com.example.abtest', 'action': 'reset'})
         self.assertEqual(cleared.status_code, 303, cleared.text)
+        self.assertEqual(cleared.headers['location'], path)
+        app_config = await self.client.get('/admin/app_config')
+        self.assertEqual(app_config.status_code, 200)
+        self.assertNotIn('data-channel-logo', app_config.text)
+        self.assertNotIn('data-channel-move', app_config.text)
         async with self.sessions() as db:
             self.assertIsNone(await db.get(PackagePaymentChannels, 'com.example.abtest'))
 
     async def test_payment_channels_reject_invalid_or_duplicate_entries(self):
-        path = '/admin/app_config/payment_channels'
+        path = '/admin/payment_channels'
         for channels in (['unknown'], ['google_play', 'google_play']):
             response = await self.client.post(path, data={'package_name': 'com.example.abtest',
                                                           'action': 'save', 'channels': channels})
@@ -105,11 +113,11 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await db.get(PackagePaymentChannels, 'com.example.abtest'))
 
     async def test_channel_logo_is_previewed_and_can_be_cleared(self):
-        path = '/admin/app_config/payment_channel_logo'
+        path = '/admin/payment_channels/logo'
         url = 'https://example.test/payments/logo.png'
         response = await self.client.post(path, data={'channel': 'paypal', 'icon_url': url})
         self.assertEqual(response.status_code, 303, response.text)
-        page = await self.client.get('/admin/app_config')
+        page = await self.client.get('/admin/payment_channels')
         self.assertIn(f'value="{url}" data-logo-url', page.text)
         self.assertIn('data-logo-preview', page.text)
 
@@ -122,17 +130,53 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             self.assertIsNone(await db.get(PaymentChannelLogo, 'paypal'))
 
-    async def test_external_channel_reward_requires_a_nonnegative_integer(self):
-        path = '/admin/app_config/payment_channels'
-        data = {'package_name': 'com.example.abtest', 'action': 'save', 'channels': ['paypal']}
-        for invalid_reward in ('-1', '1.5', '1000001'):
-            response = await self.client.post(path, data=data | {'reward_paypal': invalid_reward})
-            self.assertEqual(response.status_code, 422, response.text)
-        response = await self.client.post(path, data=data | {'reward_paypal': '', 'reward_google_play': '99'})
-        self.assertEqual(response.status_code, 303, response.text)
+    async def test_product_channel_rewards_are_separate_and_can_be_cleared(self):
+        data = {'package_name': 'com.example.abtest', 'sku': 'small', 'reward_diamonds': 10}
+        created = await self.client.post('/admin/api/add_product', json=data | {'channel_rewards': {'paypal': 25}})
+        self.assertEqual(created.status_code, 200, created.text)
+        product_id = created.json()['product']['id']
+        other = await self.client.post('/admin/api/add_product', json=data | {'sku': 'large', 'channel_rewards': {'paypal': 90}})
+        self.assertEqual(other.json()['product']['channel_rewards'], {'paypal': 90})
+        page = await self.client.get('/admin/product')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('data-reward-channel="paypal"', page.text)
+        self.assertIn('PayPal：25', page.text)
+        self.assertIn('PayPal：90', page.text)
+
+        path = '/admin/api/update_product'
+        data |= {'id': product_id}
+        kept = await self.client.put(path, json=data)
+        self.assertEqual(kept.json()['product']['channel_rewards'], {'paypal': 25})
+        updated = await self.client.put(path, json=data | {'channel_rewards': {'paypal': 30}})
+        self.assertEqual(updated.json()['product']['channel_rewards'], {'paypal': 30})
+        cleared = await self.client.put(path, json=data | {'channel_rewards': {}})
+        self.assertEqual(cleared.json()['product']['channel_rewards'], {})
+        self.assertEqual(cleared.json()['product']['reward_diamonds'], 10)
         async with self.sessions() as db:
-            row = await db.get(PackagePaymentChannels, 'com.example.abtest')
-            self.assertEqual(row.channel_rewards, {'paypal': 0})
+            self.assertIsNone((await db.get(Product, product_id)).channel_rewards)
+            self.assertEqual((await db.get(Product, other.json()['product']['id'])).channel_rewards, {'paypal': 90})
+
+    async def test_product_channel_rewards_reject_invalid_values_and_channels(self):
+        path = '/admin/api/add_product'
+        data = {'package_name': 'com.example.abtest', 'sku': 'small'}
+        for invalid_reward in (-1, 1.5, 1000001, True, '25'):
+            response = await self.client.post(path, json=data | {'channel_rewards': {'paypal': invalid_reward}})
+            self.assertEqual(response.status_code, 422, response.text)
+        for invalid_fields in ({'channel_rewards': {'google_play': 25}}, {'channel_rewards': {'unknown': 25}},
+                               {'channel_rewards': {'paypal': 25}, 'type': 1}):
+            response = await self.client.post(path, json=data | invalid_fields)
+            self.assertEqual(response.json()['code'], 400, response.text)
+
+    async def test_admin_adds_product_rewards_to_existing_table(self):
+        engine = create_async_engine('sqlite+aiosqlite://')
+        self.addAsyncCleanup(engine.dispose)
+        async with engine.begin() as conn:
+            await conn.execute(text('CREATE TABLE app_products (id INTEGER PRIMARY KEY, reward_diamonds INTEGER)'))
+            await conn.execute(text('INSERT INTO app_products VALUES (1, 15)'))
+            await conn.run_sync(_upgrade_product_channel_rewards)
+            await conn.run_sync(_upgrade_product_channel_rewards)
+            row = (await conn.execute(text('SELECT reward_diamonds, channel_rewards FROM app_products'))).one()
+            self.assertEqual(tuple(row), (15, None))
 
     async def test_admin_migrates_saved_channel_modes(self):
         engine = create_async_engine('sqlite+aiosqlite://')

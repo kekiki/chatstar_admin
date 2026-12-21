@@ -1,9 +1,10 @@
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from uuid import UUID
 
 import httpx
+from botocore.exceptions import ClientError
 from fastapi import FastAPI
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -24,6 +25,10 @@ with patch.dict(os.environ, {
 
 class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch('config.R2_PUBLIC_DOMAIN', 'https://cdn.example.test'))
+        r2 = self.enterContext(patch('r2_client.boto3.client')).return_value
+        self.r2_pages = r2.get_paginator.return_value.paginate
+        self.r2_pages.return_value = [{}]
         engine = create_async_engine('sqlite+aiosqlite://')
         self.addAsyncCleanup(engine.dispose)
         async with engine.begin() as conn:
@@ -112,23 +117,58 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             self.assertIsNone(await db.get(PackagePaymentChannels, 'com.example.abtest'))
 
-    async def test_channel_logo_is_previewed_and_can_be_cleared(self):
+    async def test_channel_logo_can_be_selected_from_r2_previewed_and_cleared(self):
         path = '/admin/payment_channels/logo'
-        url = 'https://example.test/payments/logo.png'
-        response = await self.client.post(path, data={'channel': 'paypal', 'icon_url': url})
-        self.assertEqual(response.status_code, 303, response.text)
+        key = 'defaults/channels/PayPal Logo.PNG'
+        url = 'https://cdn.example.test/defaults/channels/PayPal%20Logo.PNG'
+        self.r2_pages.return_value = [
+            {'Contents': [{'Key': key}, {'Key': 'defaults/channels/'}, {'Key': 'defaults/channels/logo.svg'}]},
+            {'Contents': [{'Key': 'defaults/channels/google-play.webp'}, {'Key': 'uploads/private.png'}]},
+        ]
         page = await self.client.get('/admin/payment_channels')
-        self.assertIn(f'value="{url}" data-logo-url', page.text)
+        self.assertEqual(page.status_code, 200)
+        self.r2_pages.assert_called_once_with(Bucket=ANY, Prefix='defaults/channels/')
+        self.assertIn(f'value="{key}" data-icon-url="{url}"', page.text)
+        self.assertIn('value="defaults/channels/google-play.webp"', page.text)
+        self.assertNotIn('logo.svg', page.text)
+        self.assertNotIn('uploads/private.png', page.text)
+        self.assertNotIn('name="icon_url"', page.text)
+
+        response = await self.client.post(path, data={'channel': 'paypal', 'icon_key': key})
+        self.assertEqual(response.status_code, 303, response.text)
+        async with self.sessions() as db:
+            self.assertEqual((await db.get(PaymentChannelLogo, 'paypal')).icon_url, url)
+        page = await self.client.get('/admin/payment_channels')
+        self.assertIn(f'data-icon-url="{url}" selected', page.text)
         self.assertIn('data-logo-preview', page.text)
 
-        for invalid_url in ('http://example.test/logo.png', 'https://user@example.test/logo.png',
-                            'https://example.test:8443/logo.png'):
-            response = await self.client.post(path, data={'channel': 'paypal', 'icon_url': invalid_url})
+        for invalid_key in ('https://example.test/logo.png', 'uploads/private.png', 'defaults/channels/logo.svg',
+                            'defaults/channels/../private.png', 'defaults/channels/deleted.png', ''):
+            response = await self.client.post(path, data={'channel': 'paypal', 'icon_key': invalid_key})
             self.assertEqual(response.status_code, 422)
-        response = await self.client.post(path, data={'channel': 'paypal', 'icon_url': ''})
+        async with self.sessions() as db:
+            self.assertEqual((await db.get(PaymentChannelLogo, 'paypal')).icon_url, url)
+        response = await self.client.post(path, data={'channel': 'paypal', 'icon_key': '__default__'})
         self.assertEqual(response.status_code, 303, response.text)
         async with self.sessions() as db:
             self.assertIsNone(await db.get(PaymentChannelLogo, 'paypal'))
+
+    async def test_r2_list_failure_does_not_hide_channel_controls_or_discard_saved_logo(self):
+        url = 'https://old-cdn.example.test/paypal.png'
+        async with self.sessions.begin() as db:
+            db.add(PaymentChannelLogo(channel='paypal', icon_url=url))
+        self.r2_pages.side_effect = ClientError({'Error': {'Code': 'AccessDenied'}}, 'ListObjectsV2')
+        page = await self.client.get('/admin/payment_channels')
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('暂时无法读取 R2 渠道图标', page.text)
+        self.assertIn('保存渠道', page.text)
+        self.assertIn(f'selected disabled data-icon-url="{url}"', page.text)
+        response = await self.client.post('/admin/payment_channels/logo', data={
+            'channel': 'paypal', 'icon_key': 'defaults/channels/paypal.png',
+        })
+        self.assertEqual(response.status_code, 503)
+        async with self.sessions() as db:
+            self.assertEqual((await db.get(PaymentChannelLogo, 'paypal')).icon_url, url)
 
     async def test_product_channel_rewards_are_separate_and_can_be_cleared(self):
         data = {'package_name': 'com.example.abtest', 'sku': 'small', 'reward_diamonds': 10}

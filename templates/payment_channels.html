@@ -5,20 +5,34 @@
     <div class="card-body">
         <h5 class="card-title">钻石充值渠道</h5>
         <p class="text-muted">按包名勾选渠道，上下移动调整展示顺序。未配置默认 Google Play；取消所有勾选并保存会暂停普通钻石充值。首充和 VIP 不受影响。</p>
-        <p class="text-muted">Logo 按渠道共用，留空保存可恢复默认图标。各渠道赠送的钻石请在<a href="/admin/product">商品配置</a>中按商品设置。</p>
+        <p class="text-muted">Logo 按渠道共用。从 R2 的 <code>defaults/channels/</code> 选择 PNG、JPG 或 WebP，上传新图后刷新页面。各渠道赠送的钻石请在<a href="/admin/product">商品配置</a>中按商品设置。</p>
+        {% if icon_error %}
+        <div class="alert alert-warning" role="status">{{ icon_error }} 已保存的图标不会改变。</div>
+        {% elif not icon_options %}
+        <div class="alert alert-info" role="status">目录中没有可选图片，仍可使用默认图标。</div>
+        {% endif %}
         {% for channel, title in channel_labels.items() %}
+        {% set current_url = channel_logos.get(channel) %}
+        {% set unlisted = current_url and current_url not in available_icon_urls %}
         <form method="post" action="/admin/payment_channels/logo" class="row g-2 align-items-center mb-2" data-channel-logo>
             <input name="channel" type="hidden" value="{{ channel }}">
-            <label for="logo-{{ channel }}" class="col-md-3 col-form-label">{{ title }} Logo URL</label>
+            <label for="logo-{{ channel }}" class="col-md-3 col-form-label">{{ title }} Logo</label>
             <div class="col-md-5">
-                <input id="logo-{{ channel }}" name="icon_url" type="url" inputmode="url" maxlength="2048" class="form-control"
-                       placeholder="https://…/logo.png" value="{{ channel_logos.get(channel, '') }}" data-logo-url>
+                <select id="logo-{{ channel }}" name="icon_key" class="form-select" required>
+                    <option value="{{ default_icon }}">默认图标</option>
+                    {% if unlisted %}
+                    <option value="" selected disabled data-icon-url="{{ current_url }}">当前图标（不在可选列表）</option>
+                    {% endif %}
+                    {% for key, label, url in icon_options %}
+                    <option value="{{ key }}" data-icon-url="{{ url }}" {% if url == current_url %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
             </div>
             <div class="col-md-2">
                 <img alt="{{ title }} Logo" width="32" height="32" class="object-fit-contain" referrerpolicy="no-referrer" hidden data-logo-preview>
                 <small class="text-muted" role="status" data-logo-status>默认图标</small>
             </div>
-            <div class="col-md-2"><button class="btn btn-outline-primary btn-sm" type="submit">保存 Logo</button></div>
+            <div class="col-md-2"><button class="btn btn-outline-primary btn-sm" type="submit" {% if unlisted %}disabled{% endif %}>保存 Logo</button></div>
         </form>
         {% endfor %}
         {% for app in apps %}
@@ -58,7 +72,8 @@
 </div>
 <script>
 document.querySelectorAll('[data-channel-logo]').forEach(form => {
-    const input = form.querySelector('[data-logo-url]');
+    const picker = form.querySelector('[name=icon_key]');
+    const save = form.querySelector('[type=submit]');
     const image = form.querySelector('[data-logo-preview]');
     const status = form.querySelector('[data-logo-status]');
     image.addEventListener('load', () => {
@@ -72,7 +87,9 @@ document.querySelectorAll('[data-channel-logo]').forEach(form => {
     const preview = () => {
         image.hidden = true;
         image.removeAttribute('src');
-        const value = input.value.trim();
+        const selected = picker.selectedOptions[0];
+        const value = selected?.dataset.iconUrl;
+        save.disabled = !selected || selected.disabled;
         if (!value) {
             status.textContent = '默认图标';
             return;
@@ -83,10 +100,10 @@ document.querySelectorAll('[data-channel-logo]').forEach(form => {
             status.textContent = '加载中…';
             image.src = url.href;
         } catch {
-            status.textContent = '请输入 HTTPS 图片地址';
+            status.textContent = '无效的图标地址';
         }
     };
-    input.addEventListener('change', preview);
+    picker.addEventListener('change', preview);
     preview();
 });
 

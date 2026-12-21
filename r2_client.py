@@ -16,18 +16,25 @@ from fastapi import HTTPException
 import mimetypes
 
 class R2Client:
-    def __init__(self):
+    def __init__(self, *, client_config: Config | None = None):
+        config = Config(signature_version='s3v4')
         self.r2_client = boto3.client(
             's3',
             aws_access_key_id=R2_ACCESS_KEY,
             aws_secret_access_key=R2_SECRET_KEY,
             endpoint_url=R2_ENDPOINT,
             region_name='auto',
-            config=Config(signature_version='s3v4')
+            config=config.merge(client_config) if client_config is not None else config
         )
         self.account_id = R2_ACCOUNT_ID
         self.end_point = R2_ENDPOINT
         self.bucket_name = R2_BUCKET_NAME
+
+    def list_object_keys(self, prefix: str):
+        pages = self.r2_client.get_paginator('list_objects_v2').paginate(Bucket=self.bucket_name, Prefix=prefix)
+        for page in pages:
+            for item in page.get('Contents', []):
+                yield item['Key']
 
     def get_content_type(self, file_path: str) -> str | None:
         """根据文件路径/文件名获取Content‑Type"""

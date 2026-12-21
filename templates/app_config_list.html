@@ -6,6 +6,45 @@
 </div>
 <hr>
 <div class="card mb-4">
+    <div class="card-body">
+        <h5 class="card-title">钻石充值渠道</h5>
+        <p class="text-muted">按包名勾选渠道，上下移动调整展示顺序。未配置默认 Google Play；取消所有勾选并保存会暂停普通钻石充值。首充和 VIP 不受影响。</p>
+        {% for app in apps %}
+        <form method="post" action="/admin/app_config/payment_channels" class="row g-2 align-items-start border-top py-2">
+            <input name="package_name" type="hidden" value="{{ app.package_name }}">
+            <div id="payment-package-{{ app.id }}" class="col-sm-4">
+                {{ app.app_name }}（{{ app.package_name }}）
+                <div class="small text-muted">
+                    {% if app.package_name not in payment_channels %}未配置（默认 Google Play）
+                    {% elif not payment_channels[app.package_name] %}已暂停充值
+                    {% else %}已配置{% endif %}
+                </div>
+            </div>
+            <ul aria-labelledby="payment-package-{{ app.id }}" class="col-sm-4 list-unstyled mb-0">
+                {% for channel, title, enabled in payment_options[app.package_name] %}
+                <li class="d-flex align-items-center gap-2 mb-1">
+                    <label class="form-check-label me-auto">
+                        <input class="form-check-input me-1" type="checkbox" name="channels" value="{{ channel }}" {% if enabled %}checked{% endif %}>
+                        {{ title }}
+                    </label>
+                    {% if payment_options[app.package_name]|length > 1 %}
+                    <button class="btn btn-sm btn-outline-secondary" type="button" data-channel-move="up" aria-label="上移 {{ title }}">↑</button>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" data-channel-move="down" aria-label="下移 {{ title }}">↓</button>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            <div class="col-sm-4 d-flex flex-wrap gap-2">
+                <button class="btn btn-outline-primary" type="submit" name="action" value="save">保存渠道</button>
+                {% if app.package_name in payment_channels %}
+                <button class="btn btn-outline-secondary" type="submit" name="action" value="reset">恢复默认</button>
+                {% endif %}
+            </div>
+        </form>
+        {% endfor %}
+    </div>
+</div>
+<div class="card mb-4">
     <div class="table-responsive">
         <table class="table table-hover table-striped mb-0 compact-table">
             <thead class="table-dark">
@@ -135,6 +174,15 @@
 <script>
 setupModalEnter('addConfigModal', 'submitAddConfig');
 setupModalEnter('editConfigModal', 'submitEditConfig');
+
+$(document).on('click', '[data-channel-move]', function () {
+    const row = this.closest('li');
+    if (this.dataset.channelMove === 'up') {
+        row.previousElementSibling?.before(row);
+    } else {
+        row.nextElementSibling?.after(row);
+    }
+});
 
 function openEditModal(config) {
     const modal = new bootstrap.Modal(document.getElementById('editConfigModal'));

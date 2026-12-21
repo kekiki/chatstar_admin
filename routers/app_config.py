@@ -1,13 +1,31 @@
-from fastapi import APIRouter, Request, Depends, Body, Query
-from fastapi.responses import HTMLResponse
+from typing import Literal
+
+from fastapi import APIRouter, Request, Depends, Body, Form, HTTPException, Query
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import JSON, bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 import models
+from models.config import PackagePaymentChannels
+from routers.auth import require_login
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
+PAYMENT_CHANNEL_LABELS = {'google_play': 'Google Play', 'paypal': 'PayPal'}
+LEGACY_MODES = {
+    frozenset({'google_play'}): 'google_play',
+    frozenset({'paypal'}): 'paypal',
+    frozenset({'google_play', 'paypal'}): 'both',
+}
+
+
+def channel_options(package_name: str, configured: list[str]):
+    allowed = tuple(PAYMENT_CHANNEL_LABELS)
+    enabled = tuple(dict.fromkeys(channel for channel in configured if channel in allowed))
+    ordered = (*enabled, *(channel for channel in allowed if channel not in enabled))
+    return [(channel, PAYMENT_CHANNEL_LABELS[channel], channel in enabled) for channel in ordered]
+
 
 @router.get("/admin/app_config", response_class=HTMLResponse)
 async def app_config_list(request: Request, db: AsyncSession = Depends(get_db), _user=Depends(lambda: None)):
@@ -19,9 +37,41 @@ async def app_config_list(request: Request, db: AsyncSession = Depends(get_db), 
     app_stmt = select(models.AppList).order_by(models.AppList.id)
     app_result = await db.execute(app_stmt)
     apps = app_result.scalars().all()
+    channel_rows = (await db.scalars(select(PackagePaymentChannels))).all()
+    configured = {row.package_name: row.channels or [] for row in channel_rows}
+    payment_options = {app.package_name: channel_options(app.package_name, configured.get(app.package_name, ['google_play']))
+                       for app in apps}
     tpl = templates.env.get_template("app_config_list.html")
-    content = tpl.render({"request": request, "active_menu": "app_config", "configs": configs, "apps": apps})
+    content = tpl.render({"request": request, "active_menu": "app_config", "configs": configs, "apps": apps,
+                          "payment_channels": configured, "payment_options": payment_options})
     return HTMLResponse(content)
+
+
+@router.post('/admin/app_config/payment_channels', dependencies=[Depends(require_login)])
+async def set_payment_channels(
+    package_name: str = Form(..., max_length=100),
+    action: Literal['save', 'reset'] = Form(...),
+    channels: list[str] | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+):
+    if not await db.scalar(select(models.AppList.id).where(models.AppList.package_name == package_name)):
+        raise HTTPException(404, '应用不存在')
+    if action == 'reset':
+        await db.execute(text('DELETE FROM package_payment_channels WHERE package_name = :package_name'),
+                         {'package_name': package_name})
+    else:
+        channels = channels or []
+        if any(channel not in PAYMENT_CHANNEL_LABELS for channel in channels) or len(set(channels)) != len(channels):
+            raise HTTPException(422, '支付渠道无效或重复')
+        upsert = text('''INSERT INTO package_payment_channels (package_name, mode, channels)
+                         VALUES (:package_name, :mode, :channels)
+                         ON CONFLICT (package_name) DO UPDATE SET mode = excluded.mode, channels = excluded.channels''')
+        await db.execute(upsert.bindparams(bindparam('channels', type_=JSON)), {
+            'package_name': package_name, 'channels': channels,
+            'mode': LEGACY_MODES.get(frozenset(channels), 'disabled'),
+        })
+    await db.commit()
+    return RedirectResponse('/admin/app_config', status_code=303)
 
 @router.post("/admin/api/add_app_config")
 async def add_app_config(

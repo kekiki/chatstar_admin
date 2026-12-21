@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime
+from sqlalchemy import JSON, Column, Integer, String, DateTime
 from database import Base
 import datetime
 
@@ -11,4 +11,12 @@ class AppConfig(Base):
     value = Column(String)
     remark = Column(String)
     created_time = Column(DateTime, default=lambda: datetime.datetime.now())
+
+
+class PackagePaymentChannels(Base):
+    __tablename__ = 'package_payment_channels'
+
+    package_name = Column(String(100), primary_key=True)
+    mode = Column(String(16), nullable=False)
+    channels = Column(JSON(none_as_null=True))
 

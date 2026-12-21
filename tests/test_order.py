@@ -5,7 +5,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import FastAPI
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 with patch.dict(os.environ, {
@@ -13,8 +13,10 @@ with patch.dict(os.environ, {
     **{f'R2_{name}': 'test' for name in ('ACCESS_KEY', 'SECRET_KEY', 'ACCOUNT_ID', 'BUCKET_NAME', 'ENDPOINT', 'PUBLIC_DOMAIN')},
 }):
     from auth import create_access_token
-    from database import Base, get_db
+    from database import Base, _upgrade_package_payment_channels, get_db
     from models import AppList, AppUser, ChatMessage, PayOrder, Product, Transaction
+    from models.config import PackagePaymentChannels
+    from routers.app_config import router as config_router
     from routers.order import router
 
 
@@ -32,6 +34,7 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
 
         app = FastAPI()
         app.include_router(router)
+        app.include_router(config_router)
         app.dependency_overrides[get_db] = session_override
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
@@ -42,6 +45,7 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
         async with self.sessions.begin() as db:
             db.add_all([
                 AppList(package_name='test.package'),
+                AppList(package_name='com.example.abtest'),
                 AppUser(user_id=42, package_name='test.package', balance=5, total=10),
                 PayOrder(id=17, package_name='test.package', user_id=42, sku='shared', type=1,
                          order_no='test-order-17', order_status=0),
@@ -53,6 +57,60 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
 
     async def supplement(self):
         return await self.client.post('/admin/api/supplement_order', json={'id': 17})
+
+    async def test_sandbox_order_cannot_be_manually_fulfilled(self):
+        async with self.sessions.begin() as db:
+            order = await db.get(PayOrder, 17)
+            order.pp_id = 2
+        response = await self.supplement()
+        self.assertEqual(response.status_code, 409)
+        await self.assert_order_and_wallet(0, 5, 10, [])
+
+    async def test_payment_channels_are_saved_by_package_and_can_reset(self):
+        path = '/admin/app_config/payment_channels'
+        saved_other_package = await self.client.post(
+            path, data={'package_name': 'test.package', 'action': 'save', 'channels': ['paypal']})
+        self.assertEqual(saved_other_package.status_code, 303)
+        async with self.sessions() as db:
+            row = await db.get(PackagePaymentChannels, 'test.package')
+            self.assertEqual(row.channels, ['paypal'])
+        for channels in (['paypal', 'google_play'], ['paypal'], []):
+            saved = await self.client.post(path, data={'package_name': 'com.example.abtest', 'action': 'save', 'channels': channels})
+            self.assertEqual(saved.status_code, 303, saved.text)
+            async with self.sessions() as db:
+                row = await db.get(PackagePaymentChannels, 'com.example.abtest')
+                self.assertEqual(row.channels, channels)
+                self.assertIsNone(await db.get(PackagePaymentChannels, 'test.package'))
+            if len(channels) == 2:
+                page = await self.client.get('/admin/app_config')
+                self.assertEqual(page.status_code, 200)
+                package_input = 'name="package_name" type="hidden" value="com.example.abtest"'
+                test_form = page.text.split(package_input, 1)[1].split('</form>', 1)[0]
+                self.assertLess(test_form.index('value="paypal" checked'), test_form.index('value="google_play" checked'))
+        cleared = await self.client.post(path, data={'package_name': 'com.example.abtest', 'action': 'reset'})
+        self.assertEqual(cleared.status_code, 303, cleared.text)
+        async with self.sessions() as db:
+            self.assertIsNone(await db.get(PackagePaymentChannels, 'com.example.abtest'))
+
+    async def test_payment_channels_reject_invalid_or_duplicate_entries(self):
+        path = '/admin/app_config/payment_channels'
+        for channels in (['unknown'], ['google_play', 'google_play']):
+            response = await self.client.post(path, data={'package_name': 'com.example.abtest',
+                                                          'action': 'save', 'channels': channels})
+            self.assertEqual(response.status_code, 422, response.text)
+        async with self.sessions() as db:
+            self.assertIsNone(await db.get(PackagePaymentChannels, 'com.example.abtest'))
+
+    async def test_admin_migrates_saved_channel_modes(self):
+        engine = create_async_engine('sqlite+aiosqlite://')
+        self.addAsyncCleanup(engine.dispose)
+        async with engine.begin() as conn:
+            await conn.execute(text('CREATE TABLE package_payment_channels (package_name TEXT PRIMARY KEY, mode TEXT NOT NULL)'))
+            await conn.execute(text("INSERT INTO package_payment_channels VALUES ('com.example.abtest', 'both')"))
+            await conn.run_sync(_upgrade_package_payment_channels)
+        async with async_sessionmaker(engine)() as db:
+            row = await db.get(PackagePaymentChannels, 'com.example.abtest')
+            self.assertEqual(row.channels, ['google_play', 'paypal'])
 
     async def messages(self):
         async with self.sessions() as db:

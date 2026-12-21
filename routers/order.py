@@ -199,6 +199,8 @@ async def supplement_order(
     order = await db.scalar(select(models.PayOrder).where(models.PayOrder.id == id).with_for_update())
     if order is None:
         raise HTTPException(404, "订单不存在")
+    if order.pp_id == 2:
+        raise HTTPException(409, "PayPal 订单只能通过 PayPal 确认到账，不能手动补单")
     if order.order_status == 1:
         raise HTTPException(409, "订单已支付，无需补单")
     if order.order_status == 3:

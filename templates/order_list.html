@@ -76,7 +76,9 @@
                     <td>{{ item.updated_time | int | datetime_format }}</td>
                     <td class="ellipsis-cell" title="{{ item.agent or '' }}">{{ item.agent or '' }}</td>
                     <td>
-                        {% if item.order_status == 0 %}
+                        {% if item.pp_id == 2 %}
+                        {{ 'PayPal Live' if item.pp_type == 'PayPal Live' else 'PayPal 沙盒' }}
+                        {% elif item.order_status == 0 %}
                         <button class="btn btn-sm btn-success" onclick="supplementOrder({{ item.id }})">补单</button>
                         {% else %}
                         -

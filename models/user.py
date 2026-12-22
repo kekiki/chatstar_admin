@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, Column, Integer, ForeignKey, Boolean, String
+from sqlalchemy import BigInteger, Column, Integer, ForeignKey, Boolean, String, false
 from database import Base
 import datetime
 from media_playback import public_asset_url
@@ -36,6 +36,7 @@ class AppUser(Base):
     match_card_num = Column(Integer, default=0)
     chat_card_num = Column(Integer, default=0)
     is_anchor = Column(Boolean, default=False, index=True)
+    is_real = Column(Boolean, nullable=False, default=False, server_default=false())
     age = Column(Integer, default=20)
     follow_count = Column(Integer, default=0)
     fans_count = Column(Integer, default=0)

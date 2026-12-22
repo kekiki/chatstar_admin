@@ -1,5 +1,27 @@
 {% extends "base.html" %}
 {% block content %}
+{% macro metric(value) %}{{ '{:,}'.format(value) if value is not none else '—' }}{% endmacro %}
+{% macro overview_card(label, icon, color, hint) %}
+<div class="col">
+    <div class="card h-100 shadow-sm" title="{{ hint }}">
+        <div class="card-body">
+            <h3 class="dashboard-metric-label d-flex align-items-center gap-2 small text-muted fw-semibold mb-2">
+                <svg viewBox="0 0 16 16" width="16" height="16" class="flex-shrink-0 text-{{ color }}" fill="currentColor" aria-hidden="true">
+                    {% if icon == 'wallet' %}
+                    <path d="M2 3a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-1h-4a3 3 0 0 1 0-6h4a2 2 0 0 0-2-2H2zm9 3a2 2 0 0 0 0 4h4V6h-4zm.25 1.25a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5z"/>
+                    {% elif icon == 'call' %}
+                    <path d="M3.1 1.2a1 1 0 0 1 1.3.2l2 2.5a1 1 0 0 1 0 1.3L5.3 6.4a10 10 0 0 0 4.4 4.4l1.2-1.1a1 1 0 0 1 1.3 0l2.5 2a1 1 0 0 1 .2 1.3c-.7 1.4-1.9 2-3.1 2C7 15 1 9 1 4.2c0-1.2.7-2.4 2.1-3z"/>
+                    {% else %}
+                    <circle cx="8" cy="4.5" r="3"/><path d="M2 14v-1.5C2 10.6 4.7 9 8 9s6 1.6 6 3.5V14H2z"/>
+                    {% endif %}
+                </svg>
+                <span>{{ label }}</span>
+            </h3>
+            <div class="dashboard-metric-value fw-bold">{{ caller() }}</div>
+        </div>
+    </div>
+</div>
+{% endmacro %}
 <style>
     .dashboard-chart { height: 390px; min-width: 0; }
     .dashboard-filter { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
@@ -8,6 +30,8 @@
     .dashboard-tooltip { padding: 2px; max-height: 300px; overflow: auto; }
     .dashboard-tooltip th, .dashboard-tooltip td { padding: 2px 6px; }
     .dashboard-tooltip td { text-align: right; }
+    .dashboard-metric-value { font-variant-numeric: tabular-nums; }
+    .dashboard-metric-label { line-height: 1.35; }
 </style>
 
 <header class="d-flex flex-wrap align-items-baseline gap-3 mb-3">
@@ -47,6 +71,23 @@
     </div>
     <button type="submit" class="btn btn-primary btn-sm px-3">刷新</button>
 </form>
+
+{% set money_unit = '$' if currency == 'USD' else currency %}
+<section class="row row-cols-1 row-cols-md-2 row-cols-xxl-4 g-3 mb-2" aria-label="数据概览">
+    {% call overview_card('新增收入 (' ~ money_unit ~ ') / 总收入 (' ~ money_unit ~ ')', 'wallet', 'success', '新增收入是统计日期当天注册用户贡献的收入；总收入是统计日期当天全部成功订单的收入。') %}
+        {{ '{:,.2f}'.format(overview.new_income) }} / {{ '{:,.2f}'.format(overview.total_income) }}
+    {% endcall %}
+    {% call overview_card('可匹配 / 可通话 / 付费可通话用户', 'call', 'warning', '只统计在线且空闲的用户。可匹配：有匹配卡或至少 400 钻石；可通话：有通话卡或至少 3,600 钻石；付费可通话：仅按至少 3,600 钻石计算。单个主播实际通话价格可能不同。') %}
+        {{ metric(overview.live.get('matchable')) }} / {{ metric(overview.live.get('callable')) }} / {{ metric(overview.live.get('paid_callable')) }}
+    {% endcall %}
+    {% call overview_card('在线 / 新增 / 日活用户', 'person', 'info', '在线统计已连接 App 的用户；新增和日活按统计日期计算。') %}
+        {{ metric(overview.live.get('online_users')) }} / {{ metric(overview.new_users) }} / {{ metric(overview.user_dau) }}
+    {% endcall %}
+    {% call overview_card('在线 / 新增 / 日活主播', 'person', 'primary', '只统计真人主播。日活按真人主播当日登录、连接 App 或发起已认证请求去重，未记录的历史日期不补算。') %}
+        {{ metric(overview.live.get('online_anchors')) }} / {{ metric(overview.new_anchors) }} / {{ metric(overview.anchor_dau) }}
+    {% endcall %}
+</section>
+<p class="small text-muted mb-3">在线和通话能力仅展示当天实时数据；主播只统计真人主播。破折号表示暂无数据。</p>
 
 {% if not has_activity %}
 <div class="alert alert-light border mb-3 py-2 small">

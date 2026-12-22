@@ -1,0 +1,7 @@
+{% macro online_status_badge(status) %}
+    {% if status %}
+    <span class="badge text-bg-{{ status[1] }}">{{ status[0] }}</span>
+    {% else %}
+    <span class="text-muted" title="暂时无法获取状态">未知</span>
+    {% endif %}
+{% endmacro %}

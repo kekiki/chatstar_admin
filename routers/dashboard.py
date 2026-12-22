@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
 from models import AppList, AppUser, DailyStat, DailyUserActivity, PayOrder, Product
+from presence_client import get_presence_summary
 from routers.auth import require_login
 
 router = APIRouter()
@@ -79,6 +80,31 @@ def paid_orders(start: int, end: int, package: str, country: str):
     return query.cte("paid_orders")
 
 
+async def anchor_counts(
+    db: AsyncSession, day: date, start: int, end: int, package: str, country: str,
+) -> tuple[int, int | None]:
+    real_anchors = (AppUser.is_anchor.is_(True), AppUser.is_real.is_(True))
+    filters = []
+    if package:
+        filters.append(AppUser.package_name == package)
+    if country:
+        filters.append(AppUser.country == country)
+
+    new = await db.scalar(select(func.count(distinct(AppUser.user_id))).where(
+        *real_anchors, *filters, AppUser.created_time >= start, AppUser.created_time < end,
+    ))
+    tracked = (
+        select(DailyUserActivity.user_id)
+        .join(AppUser, AppUser.user_id == DailyUserActivity.user_id)
+        .where(*real_anchors, DailyUserActivity.stat_date == day)
+    )
+    dau = await db.scalar(tracked.with_only_columns(func.count(distinct(DailyUserActivity.user_id))).where(*filters))
+    # Without any real-anchor activity rows for the date, historical coverage is unknown.
+    if not dau and (not (package or country) or not await db.scalar(select(tracked.exists()))):
+        return new, None
+    return new, dau
+
+
 @router.get("/admin/dashboard", response_class=HTMLResponse, dependencies=[Depends(require_login)])
 async def dashboard(
     request: Request,
@@ -94,7 +120,8 @@ async def dashboard(
     apps = (await db.scalars(select(AppList).order_by(AppList.app_name, AppList.package_name))).all()
     countries = (await db.scalars(
         select(AppUser.country).where(
-            AppUser.country.is_not(None), AppUser.country != "", AppUser.is_anchor.is_not(True)
+            AppUser.country.is_not(None), AppUser.country != "",
+            or_(AppUser.is_anchor.is_not(True), AppUser.is_real.is_(True)),
         ).distinct().order_by(AppUser.country)
     )).all()
 
@@ -138,9 +165,12 @@ async def dashboard(
             })
 
     has_activity = await db.scalar(select(
-        select(DailyUserActivity.user_id).where(DailyUserActivity.stat_date == day).exists()
+        select(DailyUserActivity.user_id)
+        .join(AppUser, AppUser.user_id == DailyUserActivity.user_id)
+        .where(DailyUserActivity.stat_date == day, AppUser.is_anchor.is_not(True)).exists()
     ))
     active = {}
+    user_dau = None
     legacy_dau = None
     if has_activity:
         tracked = users.join(DailyUserActivity, DailyUserActivity.user_id == AppUser.user_id).where(
@@ -154,6 +184,7 @@ async def dashboard(
             select(active_users.c.package, func.count(distinct(active_users.c.user_id)))
             .group_by(active_users.c.package)
         )).all())
+        user_dau = await db.scalar(select(func.count(distinct(active_users.c.user_id))))
     elif not package and not country:
         legacy_dau = await db.scalar(
             select(DailyStat.dau).where(DailyStat.stat_date == day.isoformat()).order_by(DailyStat.id.desc()).limit(1)
@@ -182,10 +213,22 @@ async def dashboard(
             "missing_prices": missing_prices,
         })
 
+    new_anchors, anchor_dau = await anchor_counts(db, day, start, end, package, country)
+    live = await get_presence_summary(package, country) if day == today else {}
+    overview = {
+        "new_income": round(sum(row["new_income"] for row in rows), 2),
+        "total_income": round(sum(row["total_income"] for row in rows), 2),
+        "new_users": sum(registrations.values()),
+        "user_dau": user_dau if has_activity else legacy_dau,
+        "new_anchors": new_anchors,
+        "anchor_dau": anchor_dau,
+        "live": live,
+    }
     return templates.TemplateResponse(request, "dashboard.html", {
         "active_menu": "dashboard", "apps": app_names, "countries": countries, "country": country,
         "package": package, "day": day.isoformat(), "is_today": day == today,
         "currency": currency, "currency_options": currency_options, "rows": rows,
         "legacy_dau": legacy_dau, "has_activity": has_activity,
         "missing_prices": sum(row["missing_prices"] for row in rows),
+        "overview": overview,
     })

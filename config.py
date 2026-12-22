@@ -23,6 +23,8 @@ elif ENV_MODE == "production":
 # 数据库配置
 DATABASE_URL: str = get_env('DATABASE_URL')
 
+ADMIN_PRESENCE_API_BASE_URL = os.getenv('ADMIN_PRESENCE_API_BASE_URL', '').strip().rstrip('/')
+
 # Enable only after the Cloudflare Access app for this hostname exists.
 CF_ACCESS_REQUIRED = os.getenv('CF_ACCESS_REQUIRED', '0')
 if CF_ACCESS_REQUIRED not in ('0', '1'):

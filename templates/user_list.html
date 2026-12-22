@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_online_status.html" import online_status_badge %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h2>用户列表</h2>
@@ -57,6 +58,7 @@
                     <th>所属应用</th>
                     <th>头像</th>
                     <th>昵称</th>
+                    <th class="text-nowrap" title="加载页面时获取的 App 在线状态">在线状态</th>
                     <th title="按账号绑定和密码设置显示，不代表最近一次登录">登录方式</th>
                     <th>国家</th>
                     <th>IP</th>
@@ -105,6 +107,7 @@
                         {% endif %}
                     </td>
                     <td class="ellipsis-cell" title="{{ item.nickname or '-' }}">{{ item.nickname or '-' }}</td>
+                    <td class="text-nowrap">{{ online_status_badge(online_statuses.get(item.user_id)) }}</td>
                     <td class="login-methods">
                         {% if item.google_id %}
                         <span class="badge text-bg-primary">Google 登录</span>

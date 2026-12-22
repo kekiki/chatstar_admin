@@ -8,6 +8,7 @@ dockerfile = "Dockerfile"
 ENV_MODE = "production"
 CF_ACCESS_REQUIRED = "0"
 ADMIN_PUBLIC_HOST = "admin.chatstarapp.xyz"
+ADMIN_PRESENCE_API_BASE_URL = "https://api.chatstarapp.xyz"
 ADMIN_TRUST_FLY = "1"
 # Cloudflare's published origin-facing IP ranges (cloudflare.com/ips).
 ADMIN_CLOUDFLARE_NETWORKS = """

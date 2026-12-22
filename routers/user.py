@@ -5,6 +5,7 @@ from passlib.hash import pbkdf2_sha256
 from sqlalchemy import select, or_, cast, String, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
+from presence_client import get_online_statuses
 from routers.record_dates import REPORT_TZ
 from tools import get_page_params, paginate_query
 import models
@@ -38,7 +39,7 @@ async def user_list(
     request: Request,
     db: AsyncSession = Depends(get_db),
     page: int = Query(1),
-    page_size: int = Query(10),
+    page_size: int = Query(10, ge=1, le=100),
     keyword: str = Query("", description="全字段模糊搜索"),
     start_date: str = Query(""),
     end_date: str = Query(""),
@@ -124,6 +125,7 @@ async def user_list(
         "active_menu": "user",
         "apps": apps,
         "page_data": page_data,
+        "online_statuses": await get_online_statuses(user_ids),
         "linked_host_ids": linked_host_ids,
         "keyword": keyword,
         "start_date": start_date,

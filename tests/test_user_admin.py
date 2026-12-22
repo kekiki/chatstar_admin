@@ -23,6 +23,7 @@ with patch.dict(os.environ, {
     from auth import create_access_token
     from database import Base
     from models import AppUser, BlackWhiteUser
+    from routers.anchor import router as anchor_router
     from routers.user import get_db, router
 
 
@@ -37,6 +38,7 @@ class AdminUserRoutesTest(unittest.TestCase):
 
         app = FastAPI()
         app.include_router(router)
+        app.include_router(anchor_router)
         app.dependency_overrides[get_db] = lambda: self.db
 
         self.client = TestClient(app)
@@ -92,6 +94,28 @@ class AdminUserRoutesTest(unittest.TestCase):
                 self.assertEqual(labels, expected)
                 self.assertNotIn("private-hash", response.text)
                 self.assertNotIn("google-account-id", response.text)
+
+    def test_user_and_anchor_lists_show_status_for_current_page(self):
+        page_data = {
+            'list': [AppUser(id=1, user_id=123), AppUser(id=2, user_id=456)],
+            'total': 2, 'page': 1, 'total_pages': 1,
+        }
+        empty = Mock()
+        empty.all.return_value = empty.scalars.return_value.all.return_value = []
+        self.db.execute.return_value = empty
+
+        for kind, status in (('user', ('在线', 'success')), ('anchor', ('直播中', 'info'))):
+            with (
+                self.subTest(kind=kind),
+                patch(f'routers.{kind}.paginate_query', return_value=page_data),
+                patch(f'routers.{kind}.get_online_statuses', return_value={123: status}) as lookup,
+            ):
+                response = self.client.get(f'/admin/{kind}')
+                lookup.assert_awaited_once_with([123, 456])
+                self.assertEqual(response.status_code, 200)
+                self.assertIn('>在线状态</th>', response.text)
+                self.assertIn(f'text-bg-{status[1]}">{status[0]}</span>', response.text)
+                self.assertIn('>未知</span>', response.text)
 
     def test_changed_password_is_accepted_by_app_api_hash_config(self):
         # Keep this in sync with chatstar_api/app/security/jwt.py.

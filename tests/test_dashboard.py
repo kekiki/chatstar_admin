@@ -1,6 +1,6 @@
 import os
 import unittest
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
@@ -21,7 +21,7 @@ with patch.dict(os.environ, {
 }):
     from auth import create_access_token
     from models import AppList, AppUser, DailyStat, DailyUserActivity, PayOrder, Product
-    from routers.dashboard import get_db, report_day_bounds, router
+    from routers.dashboard import REPORT_TZ, get_db, report_day_bounds, router
 
 
 class DashboardRoutesTest(unittest.TestCase):
@@ -138,3 +138,44 @@ class DashboardRoutesTest(unittest.TestCase):
                 self.assertEqual(row["orders"], expected_payers)
                 self.assertEqual(row["dau"], expected_payers)
         self.assertEqual(self.report()["total_income"], 0)
+
+    def test_overview_sums_selected_currency_and_counts_real_anchors(self):
+        with Session(self.engine) as session:
+            session.add_all([
+                AppUser(user_id=3, package_name='example.alpha', country='US', is_anchor=True,
+                        is_real=True, created_time=self.start),
+                AppUser(user_id=4, package_name='example.alpha', country='US', is_anchor=True,
+                        is_real=True, created_time=self.start - 1),
+                DailyUserActivity(stat_date=self.day, user_id=3),
+                DailyUserActivity(stat_date=self.day, user_id=4),
+                PayOrder(user_id=1, package_name='example.alpha', order_status=1,
+                         updated_time=self.start, currency_price=12.34, currency_code='USD'),
+                PayOrder(user_id=1, package_name='example.beta', order_status=1,
+                         updated_time=self.start, currency_price=7, currency_code='USD'),
+                PayOrder(user_id=1, package_name='example.alpha', order_status=1,
+                         updated_time=self.start, currency_price=100, currency_code='EUR'),
+            ])
+            session.commit()
+
+        with patch('routers.dashboard.get_presence_summary') as live:
+            response = self.client.get('/admin/dashboard', params={'date': self.day, 'currency': 'USD'})
+            live.assert_not_awaited()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['overview'], {
+            'new_income': 19.34, 'total_income': 19.34, 'new_users': 1, 'user_dau': 1,
+            'new_anchors': 1, 'anchor_dau': 2, 'live': {},
+        })
+        self.assertIn('19.34 / 19.34', response.text)
+        self.assertIn('— / 1 / 2', response.text)
+
+    def test_today_fetches_filtered_live_metrics_and_renders_zero(self):
+        counters = {'online_users': 1000, 'online_anchors': 0, 'matchable': 60, 'callable': 20, 'paid_callable': 5}
+        with patch('routers.dashboard.get_presence_summary', return_value=counters) as live:
+            response = self.client.get('/admin/dashboard', params={
+                'date': datetime.now(REPORT_TZ).date(), 'package': 'example.alpha', 'country': 'JP',
+            })
+        live.assert_awaited_once_with('example.alpha', 'JP')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('60 / 20 / 5', response.text)
+        self.assertIn('1,000 / 0 / —', response.text)
+        self.assertIn('0 / 0 / —', response.text)

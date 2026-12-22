@@ -4,6 +4,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import select, or_, cast, String, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
+from presence_client import get_online_statuses
 from tools import get_page_params, paginate_query
 import models
 import random
@@ -30,7 +31,7 @@ async def anchor_list(
     request: Request,
     db: AsyncSession = Depends(get_db),
     page: int = Query(1),
-    page_size: int = Query(10),
+    page_size: int = Query(10, ge=1, le=100),
     keyword: str = Query("", description="全字段模糊搜索"),
     _user=Depends(lambda: None)
 ):
@@ -55,6 +56,7 @@ async def anchor_list(
         "request": request,
         "active_menu": "anchor",
         "page_data": page_data,
+        "online_statuses": await get_online_statuses([item.user_id for item in page_data["list"]]),
         "keyword": keyword
     })
 

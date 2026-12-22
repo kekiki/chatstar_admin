@@ -1,9 +1,14 @@
+from decimal import Decimal
+from typing import Literal
+
 from fastapi import APIRouter, Request, Depends, Query, Body, UploadFile, File
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, or_, cast, String, text
+from sqlalchemy import select, or_, cast, String, text, bindparam, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
+from models import Transaction
+from models.transaction import ASSET_DIAMOND, TRANSACTION_CALL, TRANSACTION_CHAT, TRANSACTION_GIFT, TRANSACTION_MATCH
 from presence_client import get_online_statuses
 from tools import get_page_params, paginate_query
 import models
@@ -26,19 +31,57 @@ def datetime_format(timestamp):
 
 templates.env.filters["datetime_format"] = datetime_format
 
+
+async def _page_earnings(db: AsyncSession, anchors: list[models.AppUser]):
+    if not anchors:
+        return {}, {}
+
+    diamond_rows = await db.execute(
+        select(Transaction.user_id, func.sum(Transaction.amount))
+        .where(
+            Transaction.user_id.in_([anchor.user_id for anchor in anchors]),
+            Transaction.asset_type == ASSET_DIAMOND,
+            Transaction.transaction_type.in_((TRANSACTION_CALL, TRANSACTION_MATCH, TRANSACTION_CHAT, TRANSACTION_GIFT)),
+            Transaction.amount > 0,
+        )
+        .group_by(Transaction.user_id)
+    )
+
+    usd_totals = {}
+    real_ids = [anchor.id for anchor in anchors if anchor.is_real]
+    if real_ids:
+        # The API settlement ledger uses the internal account ID, not the public user ID.
+        usd_rows = await db.execute(text('''
+            SELECT account_id, SUM(usd_micros) FROM host_earnings
+            WHERE account_id IN :account_ids AND recognized_at IS NOT NULL
+            GROUP BY account_id
+        ''').bindparams(bindparam('account_ids', expanding=True)), {'account_ids': real_ids})
+        usd_totals = {account_id: Decimal(micros).scaleb(-6) for account_id, micros in usd_rows}
+
+    return dict(diamond_rows.all()), usd_totals
+
+
 @router.get("/admin/anchor", response_class=HTMLResponse)
 async def anchor_list(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    page: int = Query(1),
+    page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
     keyword: str = Query("", description="全字段模糊搜索"),
+    anchor_type: Literal["all", "real", "ai"] = Query("all", description="主播类型"),
     _user=Depends(lambda: None)
 ):
     from routers.auth import require_login
     _user = require_login(request, db)
     page, page_size, offset = get_page_params(page, page_size)
-    q = select(models.AppUser).where(models.AppUser.is_anchor == True).order_by(models.AppUser.created_time.desc())
+    q = select(models.AppUser).where(models.AppUser.is_anchor.is_(True)).order_by(
+        models.AppUser.created_time.desc(), models.AppUser.id.desc()
+    )
+
+    if anchor_type == "real":
+        q = q.where(models.AppUser.is_real.is_(True))
+    elif anchor_type == "ai":
+        q = q.where(models.AppUser.is_real.is_not(True))
 
     if keyword:
         q = q.where(
@@ -52,12 +95,17 @@ async def anchor_list(
         )
 
     page_data = await paginate_query(db, q, offset, page_size)
+    anchors = page_data["list"]
+    diamond_earnings, usd_earnings = await _page_earnings(db, anchors)
     return templates.TemplateResponse(request, "anchor_list.html", {
         "request": request,
         "active_menu": "anchor",
         "page_data": page_data,
-        "online_statuses": await get_online_statuses([item.user_id for item in page_data["list"]]),
-        "keyword": keyword
+        "online_statuses": await get_online_statuses([item.user_id for item in anchors]),
+        "diamond_earnings": diamond_earnings,
+        "usd_earnings": usd_earnings,
+        "keyword": keyword,
+        "anchor_type": anchor_type,
     })
 
 @router.post("/admin/api/upload_avatar")

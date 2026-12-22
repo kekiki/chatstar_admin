@@ -1,6 +1,7 @@
 import os
 import re
 import unittest
+from html import unescape
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
@@ -22,7 +23,11 @@ with patch.dict(os.environ, {
 }):
     from auth import create_access_token
     from database import Base
-    from models import AppUser, BlackWhiteUser
+    from models import AppUser, BlackWhiteUser, Transaction
+    from models.transaction import (
+        ASSET_CALL_CARD, ASSET_DIAMOND, TRANSACTION_CALL, TRANSACTION_CHAT, TRANSACTION_GIFT,
+        TRANSACTION_MATCH, TRANSACTION_PURCHASE, TRANSACTION_REFUND,
+    )
     from routers.anchor import router as anchor_router
     from routers.user import get_db, router
 
@@ -98,7 +103,7 @@ class AdminUserRoutesTest(unittest.TestCase):
     def test_user_and_anchor_lists_show_status_for_current_page(self):
         page_data = {
             'list': [AppUser(id=1, user_id=123), AppUser(id=2, user_id=456)],
-            'total': 2, 'page': 1, 'total_pages': 1,
+            'total': 2, 'page': 1, 'total_pages': 1, 'page_size': 10,
         }
         empty = Mock()
         empty.all.return_value = empty.scalars.return_value.all.return_value = []
@@ -189,3 +194,91 @@ class AdminUserListTest(unittest.IsolatedAsyncioTestCase):
                                         '<span class="text-muted">未上报</span>'])
         self.assertEqual(re.findall(r'<td class="app-version-reported-at">([^<]*)</td>', response.text),
                          ['2023-11-15 06:13:20', '-', '-', '-', '-'])
+
+
+class AdminAnchorListTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        engine = create_async_engine('sqlite+aiosqlite://')
+        self.addAsyncCleanup(engine.dispose)
+        sessions = async_sessionmaker(engine)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            await conn.execute(text('''CREATE TABLE host_earnings (
+                account_id INTEGER, usd_micros BIGINT, recognized_at TIMESTAMP
+            )'''))
+            await conn.execute(text('''INSERT INTO host_earnings VALUES
+                (3, 1550000, '2026-05-02'), (3, -250001, '2026-05-03'), (3, 9000000, NULL),
+                (2, 150000, '2026-05-03'), (2, -150000, '2026-05-04'), (9003, 700000000, '2026-05-04')
+            '''))
+        users = [
+            AppUser(id=3, user_id=9003, nickname='A&B Real New', is_anchor=True, is_real=True, created_time=3, balance=5555),
+            AppUser(id=2, user_id=9002, nickname='A&B Real Old', is_anchor=True, is_real=True, created_time=3),
+            AppUser(id=4, user_id=9004, nickname='Other Real', is_anchor=True, is_real=True, created_time=2),
+            AppUser(id=1, user_id=9001, nickname='A&B AI', is_anchor=True, is_real=False, created_time=1),
+            AppUser(id=5, user_id=9005, nickname='A&B Ordinary', is_anchor=False, is_real=True, created_time=4),
+            AppUser(id=6, user_id=9006, nickname='A&B Other Ordinary', is_anchor=False, is_real=False, created_time=4),
+        ]
+        transactions = [
+            (9003, 3600, ASSET_DIAMOND, TRANSACTION_CALL),
+            (9003, 600, ASSET_DIAMOND, TRANSACTION_MATCH),
+            (9003, 500, ASSET_DIAMOND, TRANSACTION_CHAT),
+            (9003, 800, ASSET_DIAMOND, TRANSACTION_GIFT),
+            (9003, -100, ASSET_DIAMOND, TRANSACTION_GIFT),
+            (9003, -200, ASSET_DIAMOND, TRANSACTION_REFUND),
+            (9003, 900, ASSET_DIAMOND, TRANSACTION_PURCHASE),
+            (9003, 1000, ASSET_CALL_CARD, TRANSACTION_CALL),
+            (9001, 1200, ASSET_DIAMOND, TRANSACTION_GIFT),
+            (9005, 5000, ASSET_DIAMOND, TRANSACTION_GIFT),
+        ]
+        async with sessions.begin() as db:
+            db.add_all(users)
+            db.add_all(Transaction(user_id=uid, amount=amount, asset_type=asset, transaction_type=kind)
+                       for uid, amount, asset, kind in transactions)
+
+        async def db_override():
+            async with sessions() as db:
+                yield db
+
+        app = FastAPI()
+        app.include_router(anchor_router)
+        app.dependency_overrides[get_db] = db_override
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver')
+        self.addAsyncCleanup(self.client.aclose)
+        self.client.cookies.set('admin_token', create_access_token({'sub': 'test-admin'}))
+        self.presence = self.enterContext(patch('routers.anchor.get_online_statuses', return_value={}))
+
+    async def test_lists_types_and_keeps_cash_and_diamond_earnings_separate(self):
+        response = await self.client.get('/admin/anchor')
+        self.assertEqual(response.status_code, 200)
+        self.presence.assert_awaited_once_with([9003, 9002, 9004, 9001])
+        self.assertIn('<option value="all" selected>', response.text)
+        self.assertEqual(re.findall(r'<td class="anchor-type">\s*<span[^>]*>([^<]+)', response.text),
+                         ['真人主播', '真人主播', '真人主播', 'AI 主播'])
+        self.assertEqual(re.findall(r'<td class="text-end diamond-earnings">([^<]+)', response.text),
+                         ['5,500', '0', '0', '1,200'])
+        self.assertEqual(re.findall(r'<td class="text-end usd-earnings">([^<]+)', response.text),
+                         ['1.299999', '0.000000', '—', '—'])
+
+    async def test_filters_by_type_and_keyword_and_preserves_them_on_next_page(self):
+        first = await self.client.get('/admin/anchor', params={'anchor_type': 'real', 'keyword': 'A&B', 'page_size': 1})
+        self.assertEqual(first.status_code, 200)
+        self.assertIn('<option value="real" selected>', first.text)
+        self.assertIn('共 2 条，第 1 / 2 页', first.text)
+        self.assertEqual(re.findall(r'<td>(\d+)</td>', first.text), ['9003'])
+        next_url = re.search(r'href="([^"]+)">下一页</a>', first.text).group(1)
+        second = await self.client.get(unescape(next_url))
+        self.assertEqual(second.status_code, 200)
+        self.assertIn('共 2 条，第 2 / 2 页', second.text)
+        self.assertEqual(re.findall(r'<td>(\d+)</td>', second.text), ['9002'])
+        ai = await self.client.get('/admin/anchor', params={'anchor_type': 'ai'})
+        self.assertEqual(ai.status_code, 200)
+        self.assertIn('<option value="ai" selected>', ai.text)
+        self.assertEqual(re.findall(r'<td>(\d+)</td>', ai.text), ['9001'])
+
+    async def test_empty_and_invalid_filters(self):
+        response = await self.client.get('/admin/anchor', params={'anchor_type': 'ai', 'keyword': 'Other'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('暂无符合条件的主播', response.text)
+        self.assertNotIn('>下一页</a>', response.text)
+        self.presence.assert_awaited_once_with([])
+        self.assertEqual((await self.client.get('/admin/anchor?anchor_type=unknown')).status_code, 422)

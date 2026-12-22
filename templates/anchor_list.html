@@ -6,9 +6,18 @@
     <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addAnchorModal">新增主播</button>
 </div>
 <form action="/admin/anchor" method="get" class="row g-3 mb-4 align-items-end">
+    <input type="hidden" name="page_size" value="{{ page_data.page_size }}">
     <div class="col-auto">
-        <label>全局关键词</label>
-        <input class="form-control" name="keyword" value="{{ keyword }}" placeholder="ID/昵称/国家/语言">
+        <label for="anchor-keyword" class="form-label">全局关键词</label>
+        <input id="anchor-keyword" class="form-control" name="keyword" value="{{ keyword }}" placeholder="ID/昵称/国家/语言">
+    </div>
+    <div class="col-auto">
+        <label for="anchor-type" class="form-label">主播类型</label>
+        <select id="anchor-type" class="form-select" name="anchor_type">
+            <option value="all"{% if anchor_type == 'all' %} selected{% endif %}>全部类型</option>
+            <option value="real"{% if anchor_type == 'real' %} selected{% endif %}>真人主播</option>
+            <option value="ai"{% if anchor_type == 'ai' %} selected{% endif %}>AI 主播</option>
+        </select>
     </div>
     <div class="col-auto">
         <button class="btn btn-primary">查询</button>
@@ -24,7 +33,10 @@
                     <th class="small-cell">主播ID</th>
                     <th>头像</th>
                     <th class="ellipsis-cell">昵称</th>
+                    <th>主播类型</th>
                     <th class="text-nowrap" title="加载页面时获取的 App 在线状态；AI 主播显示模拟状态">在线状态</th>
+                    <th class="text-end" title="通话、匹配、聊天和礼物的历史钻石入账之和，不扣除退款，不等于当前余额">累计钻石入账</th>
+                    <th class="text-end" title="已确认的美元分成，含退款冲正，不扣除出账金额">累计分成 (USD)</th>
                     <th class="small-cell">年龄</th>
                     <th class="ellipsis-cell">国家</th>
                     <th class="ellipsis-cell">语言</th>
@@ -49,7 +61,16 @@
                         {% endif %}
                     </td>
                     <td class="ellipsis-cell" title="{{ item.nickname or '-' }}">{{ item.nickname or '-' }}</td>
+                    <td class="anchor-type">
+                        {% if item.is_real %}
+                        <span class="badge text-bg-primary">真人主播</span>
+                        {% else %}
+                        <span class="badge text-bg-secondary">AI 主播</span>
+                        {% endif %}
+                    </td>
                     <td class="text-nowrap">{{ online_status_badge(online_statuses.get(item.user_id)) }}</td>
+                    <td class="text-end diamond-earnings">{{ '{:,}'.format(diamond_earnings.get(item.user_id, 0)) }}</td>
+                    <td class="text-end usd-earnings">{% if item.id in usd_earnings %}{{ '{:,.6f}'.format(usd_earnings[item.id]) }}{% else %}—{% endif %}</td>
                     <td class="small-cell">{{ item.age or '-' }}</td>
                     <td class="ellipsis-cell" title="{{ item.country or '-' }}">{{ item.country or '-' }}</td>
                     <td class="ellipsis-cell" title="{{ item.language_name or item.language_code or '-' }}">{{ item.language_name or item.language_code or '-' }}</td>
@@ -90,19 +111,30 @@
                         <button type="button" class="btn btn-sm btn-danger delete-anchor-btn" data-user_id="{{ item.user_id }}">删除</button>
                     </td>
                 </tr>
+                {% else %}
+                <tr><td colspan="17" class="text-center text-muted py-3">暂无符合条件的主播</td></tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
     <div class="p-3 d-flex justify-content-between align-items-center">
-        <span>共 {{ page_data.total }} 条，第 {{ page_data.page }} / {{ page_data.total_pages }} 页</span>
-        <nav>
+        <span>共 {{ page_data.total }} 条{% if page_data.total_pages %}，第 {{ page_data.page }} / {{ page_data.total_pages }} 页{% endif %}</span>
+        {% set page_query = {'keyword': keyword, 'anchor_type': anchor_type, 'page_size': page_data.page_size} | urlencode %}
+        <nav aria-label="主播列表分页">
             <ul class="pagination mb-0">
-                <li class="page-item {% if page_data.page == 1 %}disabled{% endif %}">
-                    <a class="page-link" href="/admin/anchor?keyword={{ keyword }}&page={{ page_data.page-1 }}">上一页</a>
+                <li class="page-item{% if page_data.page <= 1 %} disabled{% endif %}">
+                    {% if page_data.page > 1 %}
+                    <a class="page-link" href="/admin/anchor?{{ page_query }}&amp;page={{ page_data.page - 1 }}">上一页</a>
+                    {% else %}
+                    <span class="page-link">上一页</span>
+                    {% endif %}
                 </li>
-                <li class="page-item {% if page_data.page == page_data.total_pages %}disabled{% endif %}">
-                    <a class="page-link" href="/admin/anchor?keyword={{ keyword }}&page={{ page_data.page+1 }}">下一页</a>
+                <li class="page-item{% if page_data.page >= page_data.total_pages %} disabled{% endif %}">
+                    {% if page_data.page < page_data.total_pages %}
+                    <a class="page-link" href="/admin/anchor?{{ page_query }}&amp;page={{ page_data.page + 1 }}">下一页</a>
+                    {% else %}
+                    <span class="page-link">下一页</span>
+                    {% endif %}
                 </li>
             </ul>
         </nav>

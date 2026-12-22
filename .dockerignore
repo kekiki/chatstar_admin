@@ -10,6 +10,7 @@
 !login_guard.py
 !main.py
 !media_playback.py
+!presence_client.py
 !r2_client.py
 !tools.py
 !models/

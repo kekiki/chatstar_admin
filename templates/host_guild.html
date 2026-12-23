@@ -1,0 +1,61 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="container-fluid py-3">
+  <h2>公会合作与分账</h2>
+  <p class="text-body-secondary">平台核验合同和收款账户；个人直结仍在“主播招募与结算”中管理。</p>
+  {% if not ready %}<div class="alert alert-warning">API 尚未完成公会结算数据库升级，请先重启 API。</div>{% endif %}
+  {% if ready %}
+  <div class="row g-3">
+    <div class="col-lg-4">
+      <div class="card"><div class="card-body">
+        <h5>新增公会</h5>
+        <form method="post" action="{{ url }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input class="form-control mb-2" name="name" placeholder="公会名称" required>
+          <input class="form-control mb-2" name="paypal_email" type="email" placeholder="公会 PayPal" required>
+          <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="verified" value="true" required> 已核验公会主体和收款账号</label>
+          <button class="btn btn-primary">保存公会</button>
+        </form>
+      </div></div>
+      <div class="card mt-3"><div class="card-body">
+        <h5>绑定主播</h5>
+        <form method="post" action="{{ url }}/members">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <select class="form-select mb-2" name="guild_id" required>{% for g in guilds %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>
+          <input class="form-control mb-2" name="user_id" type="number" min="1" placeholder="主播 user_id" required>
+          <select class="form-select mb-2" name="mode"><option value="guild_collect">公会统收</option><option value="platform_split">平台分账</option></select>
+          <input class="form-control mb-2" name="host_share_percent" placeholder="主播分账比例（平台分账时）">
+          <input class="form-control mb-2" name="host_paypal" type="email" placeholder="主播 PayPal（平台分账时）">
+          <input class="form-control mb-2" name="contract_reference" placeholder="合同/签署凭证编号" required>
+          <input class="form-control mb-2" name="country" placeholder="新主播国家（新入驻时）">
+          <input class="form-control mb-2" name="languages" placeholder="新主播语言（新入驻时）">
+          <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="host_paypal_verified" value="true"> 已核验主播 PayPal</label>
+          <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="verified" value="true" required> 已核验主播身份、合同和同意</label>
+          <button class="btn btn-primary">绑定/切换合同</button>
+        </form>
+      </div></div>
+      <div class="card mt-3"><div class="card-body">
+        <h5>恢复个人直结</h5>
+        <form method="post" action="{{ url }}/personal">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input class="form-control mb-2" name="user_id" type="number" min="1" placeholder="主播 user_id" required>
+          <input class="form-control mb-2" name="paypal_email" type="email" placeholder="个人 PayPal" required>
+          <input class="form-control mb-2" name="contract_reference" placeholder="个人协议/签署凭证编号" required>
+          <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="verified" value="true" required> 已核验个人协议、主播身份和 PayPal</label>
+          <button class="btn btn-outline-primary">恢复个人结算</button>
+        </form>
+      </div></div>
+    </div>
+    <div class="col-lg-8">
+      <div class="card"><div class="card-body"><h5>生效合同</h5><div class="table-responsive"><table class="table table-sm"><thead><tr><th>公会</th><th>主播</th><th>模式</th><th>开始时间</th><th></th></tr></thead><tbody>
+      {% for m in members %}<tr><td>{{ m.guild_name }}</td><td>{{ m.nickname }}<br><small>{{ m.host_user_id }}</small></td><td>{{ '公会统收' if m.mode == 'guild_collect' else '平台分账（' ~ (m.host_bps / 100) ~ '% 给主播）' }}</td><td>{{ m.started_at }}</td><td>{% if not m.ended_at %}<form method="post" action="{{ url }}/members/{{ m.id }}/end"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirmed" value="true"><button class="btn btn-sm btn-outline-danger">结束合同</button></form>{% else %}已结束{% endif %}</td></tr>{% else %}<tr><td colspan="5">暂无合同</td></tr>{% endfor %}
+      </tbody></table></div></div></div>
+      <div class="card mt-3"><div class="card-body"><h5>公会/分账账单</h5><div class="table-responsive"><table class="table table-sm"><thead><tr><th>收款方</th><th>月份</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      {% for b in bills %}<tr><td>{{ b.guild_name or ('主播 ' ~ b.host_uid) }}</td><td>{{ b.month }}</td><td>${{ '%.2f'|format(b.gross_cents / 100) }}</td><td>{{ b.status }}</td><td><a href="{{ url }}/statements/{{ b.id }}.csv">明细</a>
+        {% if b.status != 'paid' %}<form method="post" action="{{ url }}/statements/{{ b.id }}" class="mt-1"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="paid"><input type="hidden" name="gross_cents" value="{{ b.gross_cents }}"><input class="form-control form-control-sm mb-1" name="paypal_reference" placeholder="PayPal 交易号" required><button class="btn btn-sm btn-success">登记付款</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="5">暂无账单</td></tr>{% endfor %}
+      </tbody></table></div></div></div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

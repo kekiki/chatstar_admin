@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -96,6 +96,19 @@ async def lock_config(db):
         raise HTTPException(409, '结算配置未初始化')
 
 
+async def guild_schema_ready(db):
+    # Admin is independently deployed; API owns migrations for these shared tables.
+    connection = await db.connection()
+    return await connection.run_sync(lambda conn: inspect(conn).has_table('guild_settlement_statements'))
+
+
+async def guild_member(db, host_id):
+    if await guild_schema_ready(db):
+        return await row(db, 'SELECT id FROM host_guild_memberships WHERE host_account_id = :id AND ended_at IS NULL',
+                         id=host_id)
+    return None
+
+
 def final_due_on(requested_at):
     # Shared timestamps are naive UTC. The next monthly payment date is in UTC+8.
     if isinstance(requested_at, str):  # SQLite text queries return strings for TIMESTAMP.
@@ -124,8 +137,11 @@ async def index(request: Request, admin: Admin, db: DB,
         agreement_version
         FROM host_settlement_config WHERE id = 1''')
     limit = {'offset': (page - 1) * 50, 'search': search}
+    guild_labels = ("(SELECT g.name FROM host_guild_memberships m JOIN host_guilds g ON g.id = m.guild_id "
+                    "WHERE m.host_account_id = COALESCE(a.host_account_id, a.account_id) AND m.ended_at IS NULL)"
+                    if await guild_schema_ready(db) else 'NULL')
     queries = {
-        'applications': '''SELECT a.*, u.nickname, h.nickname AS host_nickname,
+        'applications': f'''SELECT a.*, u.nickname, h.nickname AS host_nickname, {guild_labels} AS guild_name,
             accepted.version AS signed_version, accepted.accepted_at AS signed_at,
             accepted.sha256 AS signed_sha256 FROM host_applications a
             LEFT JOIN host_settlement_config c ON c.id = 1
@@ -343,7 +359,16 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
                 raise HTTPException(409, '申请未签署当前版本合作协议，请联系申请人确认')
             if app['paypal_agreement_version'] != version:
                 raise HTTPException(409, 'PayPal 收款确认与当前版本协议不一致，请联系申请人确认')
-        if not verified or not app['paypal_email'] or app['paypal_email'] != paypal_email:
+        guild = action == 'resume' and await guild_member(db, app['host_account_id'] or account_id)
+        if action == 'resume' and not guild and await guild_schema_ready(db):
+            # A host who ended a guild contract must explicitly return to personal settlement.
+            blocked = await row(db, '''SELECT m.id FROM host_guild_memberships m
+                WHERE m.host_account_id = :id AND m.ended_at IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM host_personal_reactivations p WHERE p.host_account_id = m.host_account_id
+                        AND p.recorded_at >= m.ended_at) LIMIT 1''', id=app['host_account_id'] or account_id)
+            if blocked:
+                raise HTTPException(409, '请先在公会结算中核验并恢复个人合作')
+        if not verified or (not guild and (not app['paypal_email'] or app['paypal_email'] != paypal_email)):
             raise HTTPException(409, '请核验年龄、本人身份和当前 PayPal 收款账号后再开通')
         if user['is_review'] or (provisioning and user['is_anchor']):
             raise HTTPException(409, '不能把审核账号或现有主播通过该入口首次开通')
@@ -401,6 +426,8 @@ async def exit_host(account_id: int, request: Request, admin: Admin, db: DB, csr
     if app['status'] not in expected:
         raise HTTPException(409, '当前状态不能执行此操作')
     await lock_config(db)
+    if await guild_member(db, settlement_id):
+        raise HTTPException(409, '请先结束公会合同，公会收益按原归属结算')
     if action == 'stop':
         await db.execute(text('''UPDATE host_applications SET status = 'exiting', exit_requested_at = :at,
             updated_at = :at, reviewed_by = :admin WHERE account_id = :id'''),
@@ -413,9 +440,10 @@ async def exit_host(account_id: int, request: Request, admin: Admin, db: DB, csr
     inflight = await row(db, '''SELECT session_id FROM realtime_call_billing
         WHERE opened = TRUE AND finished = FALSE AND (caller_id = :user_id OR callee_id = :user_id)
         LIMIT 1''', user_id=settlement_uid)
-    amounts = await row(db, '''SELECT
+    personal = 'AND guild_membership_id IS NULL' if await guild_schema_ready(db) else ''
+    amounts = await row(db, f'''SELECT
         (SELECT COUNT(*) FROM host_earnings WHERE account_id = :id AND recognized_at IS NULL) AS unsettled,
-        (SELECT COALESCE(SUM(usd_micros), 0) FROM host_earnings WHERE account_id = :id AND recognized_at IS NOT NULL) AS micros,
+        (SELECT COALESCE(SUM(usd_micros), 0) FROM host_earnings WHERE account_id = :id AND recognized_at IS NOT NULL {personal}) AS micros,
         (SELECT COALESCE(SUM(gross_cents), 0) FROM host_payouts WHERE account_id = :id) AS billed''', id=settlement_id)
     if inflight or amounts['unsettled']:
         raise HTTPException(409, '还有通话未结束或收入待确认，请等通话结算后再出账')
@@ -457,6 +485,9 @@ async def payout(payout_id: int, request: Request, admin: Admin, db: DB, csrf: s
                  action: Literal['paid', 'failed', 'held', 'fee'] = Form(...), paypal_reference: str | None = Form(None),
                  fee_usd: str | None = Form(None), gross_cents: int | None = Form(None)):
     check_csrf(request, csrf)
+    guild_ready = await guild_schema_ready(db)
+    if action == 'paid' and guild_ready:
+        await lock_config(db)
     bill = await row(db, 'SELECT * FROM host_payouts WHERE id = :id' + lock(db), id=payout_id)
     if not bill:
         raise HTTPException(404, '账单不存在')
@@ -476,6 +507,8 @@ async def payout(payout_id: int, request: Request, admin: Admin, db: DB, csrf: s
         ref = (paypal_reference or '').strip().upper()
         if gross_cents != bill['gross_cents'] or not re.fullmatch(r'[A-Z0-9-]{5,64}', ref):
             raise HTTPException(422, '请核对 USD 发款金额并输入有效的 PayPal 交易号')
+        if guild_ready and await row(db, 'SELECT id FROM guild_settlement_statements WHERE paypal_reference = :ref', ref=ref):
+            raise HTTPException(409, '交易号已用于公会/分账账单')
         fee = parse_fee(fee_usd, bill['gross_cents'])
         if bill['is_final'] and fee == bill['gross_cents']:
             raise HTTPException(422, '手续费等于全部余额，请联系主播并标记待处理')
@@ -504,16 +537,26 @@ async def reverse(earning_id: int, request: Request, admin: Admin, db: DB, csrf:
     if not hit or hit['kind'] not in ('call', 'gift') or hit['recognized_at'] is None:
         raise HTTPException(404, '找不到已确认的原消费分成')
     app = await row(db, 'SELECT status FROM host_applications WHERE COALESCE(host_account_id, account_id) = :id', id=hit['account_id'])
-    if app and app['status'] == 'exited':
+    guild_id = hit.get('guild_membership_id')
+    if not guild_id and app and app['status'] == 'exited':
         raise HTTPException(409, '退出结算已锁定，请先人工核对，不要改动已出账金额')
+    if guild_id and not await row(db, "SELECT id FROM host_earning_allocations WHERE earning_id = :id AND recipient_kind = 'guild'", id=earning_id):
+        raise HTTPException(409, '通话尚未完成最终计费，不能冲正')
     try:
-        await db.execute(text('''INSERT INTO host_earnings (account_id, source_key, kind, diamonds,
+        reversed_earning = await row(db, '''INSERT INTO host_earnings (account_id, source_key, kind, diamonds,
             diamonds_per_usd, share_bps, net_revenue_bps, usd_micros, recognized_at, reversal_of, refund_reference)
-            VALUES (:account, :key, 'refund', :diamonds, :rate, :share, :net, :amount, :now, :original, :ref)'''),
-            {'account': hit['account_id'], 'key': f'refund:{earning_id}', 'diamonds': -hit['diamonds'],
-             'rate': hit['diamonds_per_usd'], 'share': hit['share_bps'], 'net': hit['net_revenue_bps'],
-             'amount': -hit['usd_micros'], 'now': now(),
-             'original': earning_id, 'ref': refund_reference})
+            VALUES (:account, :key, 'refund', :diamonds, :rate, :share, :net, :amount, :now, :original, :ref) RETURNING id''',
+            account=hit['account_id'], key=f'refund:{earning_id}', diamonds=-hit['diamonds'],
+            rate=hit['diamonds_per_usd'], share=hit['share_bps'], net=hit['net_revenue_bps'],
+            amount=-hit['usd_micros'], now=now(), original=earning_id, ref=refund_reference)
+        if guild_id:
+            await db.execute(text('UPDATE host_earnings SET guild_membership_id = :mid WHERE id = :id'),
+                             dict(mid=guild_id, id=reversed_earning['id']))
+            await db.execute(text('''INSERT INTO host_earning_allocations (earning_id, recipient_kind,
+                recipient_id, paypal_email, usd_micros, eligible_at)
+                SELECT :new_id, recipient_kind, recipient_id, paypal_email, -usd_micros, :at
+                FROM host_earning_allocations WHERE earning_id = :original'''),
+                dict(new_id=reversed_earning['id'], at=now(), original=earning_id))
         await db.commit()
     except IntegrityError:
         await db.rollback()

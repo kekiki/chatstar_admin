@@ -10,6 +10,7 @@ from routers.auth import require_login
 from routers.call_records import router as call_records_router
 from routers.gift_records import router as gift_records_router
 from routers.host_settlement import router as host_settlement_router
+from routers.host_guild import router as host_guild_router
 from routers.payment_channels import router as payment_channels_router
 
 @asynccontextmanager
@@ -51,7 +52,7 @@ async def health():
 
 app.include_router(auth_router)
 for route_group in (
-    dashboard_router, user_router, user_report_router, anchor_router, host_settlement_router,
+    dashboard_router, user_router, user_report_router, anchor_router, host_settlement_router, host_guild_router,
     call_records_router, gift_records_router, order_router, app_list_router, app_review_router, product_router, gift_router, media_router,
     task_router, app_config_router, payment_channels_router, black_white_router,
 ):

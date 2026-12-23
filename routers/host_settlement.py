@@ -65,6 +65,26 @@ async def row(db, sql, **args):
     return (await db.execute(text(sql), args)).mappings().one_or_none()
 
 
+async def ensure_card_income_column(db):
+    # The normal database dependency runs migrations, but keeping this small
+    # guard here also makes the standalone admin safe against an API that has
+    # not restarted yet (and against old admin test databases).
+    dialect = db.get_bind().dialect.name
+    if dialect == 'sqlite':
+        columns = {row[1] for row in (await db.execute(text('PRAGMA table_info(host_settlement_config)'))).all()}
+    else:
+        columns = {row[0] for row in (await db.execute(text('''
+            SELECT column_name FROM information_schema.columns
+            WHERE table_name = 'host_settlement_config'
+        '''))).all()}
+    if 'card_income_enabled' not in columns:
+        guard = ' IF NOT EXISTS' if dialect == 'postgresql' else ''
+        await db.execute(text(
+            f'ALTER TABLE host_settlement_config ADD COLUMN{guard} '
+            'card_income_enabled BOOLEAN NOT NULL DEFAULT FALSE'
+        ))
+
+
 def lock(db):
     return '' if db.get_bind().dialect.name == 'sqlite' else ' FOR UPDATE'
 
@@ -98,7 +118,9 @@ templates.env.filters['signed_time'] = signed_time
 async def index(request: Request, admin: Admin, db: DB,
                 tab: Literal['applications', 'payouts', 'earnings'] = 'applications',
                 page: int = Query(1, ge=1, le=10000), search: int | None = Query(None, ge=1)):
+    await ensure_card_income_column(db)
     config = await row(db, '''SELECT recruiting, diamonds_per_usd, call_share_bps, gift_share_bps, net_revenue_bps,
+        card_income_enabled,
         agreement_version
         FROM host_settlement_config WHERE id = 1''')
     limit = {'offset': (page - 1) * 50, 'search': search}
@@ -198,15 +220,18 @@ async def publish_agreement(request: Request, admin: Admin, db: DB, csrf: str = 
 
 @router.post('/config')
 async def configure(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
-                    recruiting: bool = Form(False), diamonds_per_usd: int | None = Form(None, ge=1, le=1_000_000_000)):
+                    recruiting: bool = Form(False), card_income_enabled: bool = Form(False),
+                    diamonds_per_usd: int | None = Form(None, ge=1, le=1_000_000_000)):
     check_csrf(request, csrf)
+    await ensure_card_income_column(db)
     await lock_config(db)
     if recruiting and not await row(db, '''SELECT g.version FROM host_agreements g
             JOIN host_settlement_config c ON c.agreement_version = g.version WHERE c.id = 1'''):
         raise HTTPException(409, '请先发布主播合作协议，才能开放招募')
     await db.execute(text('''UPDATE host_settlement_config SET recruiting = :recruiting,
+        card_income_enabled = :card_income_enabled,
         diamonds_per_usd = COALESCE(:rate, diamonds_per_usd) WHERE id = 1'''),
-        {'recruiting': recruiting, 'rate': diamonds_per_usd})
+        {'recruiting': recruiting, 'card_income_enabled': card_income_enabled, 'rate': diamonds_per_usd})
     await db.commit()
     return redirect('applications')
 

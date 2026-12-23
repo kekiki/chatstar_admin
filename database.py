@@ -100,6 +100,19 @@ def _upgrade_product_channel_rewards(sync_conn):
         sync_conn.execute(text(f'ALTER TABLE app_products ADD COLUMN{guard} channel_rewards JSON'))
 
 
+def _upgrade_host_card_income(sync_conn):
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(sync_conn)
+    columns = {column['name'] for column in inspector.get_columns('host_settlement_config')}
+    guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+    if 'card_income_enabled' not in columns:
+        sync_conn.execute(text(
+            f'ALTER TABLE host_settlement_config ADD COLUMN{guard} '
+            'card_income_enabled BOOLEAN NOT NULL DEFAULT FALSE'
+        ))
+
+
 async def init_db_tables():
     global _tables_initialized
     if _tables_initialized:
@@ -111,6 +124,7 @@ async def init_db_tables():
         await conn.run_sync(_upgrade_product_channel_rewards)
         await conn.run_sync(_upgrade_media_playback)
         await conn.run_sync(_upgrade_user_app_version)
+        await conn.run_sync(_upgrade_host_card_income)
     _tables_initialized = True
 
 async def get_db():

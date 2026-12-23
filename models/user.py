@@ -41,7 +41,7 @@ class AppUser(Base):
     follow_count = Column(Integer, default=0)
     fans_count = Column(Integer, default=0)
     like_count = Column(Integer, default=0)
-    call_price = Column(Integer, default=3600)
+    call_price = Column(Integer, default=2400)
     tags = Column(String)
     info = Column(String)
 

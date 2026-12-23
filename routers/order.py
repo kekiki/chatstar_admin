@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, Depends, Query, Body, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import String, cast, select, or_
+from sqlalchemy import String, cast, select, or_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from tools import get_page_params, paginate_query
@@ -130,31 +130,35 @@ async def export_order(
     )
 
 async def _grant_order_assets(db: AsyncSession, order: models.PayOrder, now: int):
-    if not order.user_id or not order.package_name:
-        raise HTTPException(409, "订单缺少用户或应用信息，无法补单")
+    if not order.user_id:
+        raise HTTPException(409, "订单缺少用户信息，无法补单")
 
+    # 用户、主播和订单是跨 APP 共用的。商品历史上按 APP 配置，但补单不能
+    # 因为订单的 package_name 与当前商品配置或用户的注册 APP 不一致而失败。
+    # 如果仍有同 SKU/类型的多条配置，优先沿用订单 APP 的配置，再取最新配置，
+    # 这样既支持跨 APP 补单，也保持现有 APP 的商品选择行为。
     product = await db.scalar(
         select(models.Product)
         .where(
-            models.Product.package_name == order.package_name,
             models.Product.sku == order.sku,
             models.Product.type == order.type,
         )
-        # Same SKU can be shared across types. Match the app API's legacy
-        # duplicate handling for rows that share the same package/SKU/type.
-        .order_by(models.Product.id.desc())
+        .order_by(
+            case((models.Product.package_name == order.package_name, 0), else_=1),
+            models.Product.id.desc(),
+        )
         .limit(1)
     )
     if product is None:
-        raise HTTPException(409, "未找到匹配订单应用、SKU 和类型的商品，无法补单")
+        raise HTTPException(409, "未找到匹配 SKU 和类型的商品，无法补单")
 
     user = await db.scalar(
         select(models.AppUser)
-        .where(models.AppUser.user_id == order.user_id, models.AppUser.package_name == order.package_name)
+        .where(models.AppUser.user_id == order.user_id)
         .with_for_update()
     )
     if user is None:
-        raise HTTPException(409, "未找到订单所属应用下的用户，无法补单")
+        raise HTTPException(409, "未找到订单对应的用户，无法补单")
 
     if order.type in (0, 1):
         amount = max(0, product.diamonds or 0) + max(0, product.reward_diamonds or 0)

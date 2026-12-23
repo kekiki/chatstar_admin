@@ -310,17 +310,18 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('钻石', response.json()['detail'])
         await self.assert_order_and_wallet(0, 5, 10, [])
 
-    async def test_user_in_another_package_does_not_receive_assets(self):
+    async def test_user_in_another_package_still_receives_assets(self):
         await self.add_products(Product(package_name='test.package', sku='shared', type=1, diamonds=100))
         async with self.sessions.begin() as db:
             user = await db.scalar(select(AppUser).where(AppUser.user_id == 42))
             user.package_name = 'other.package'
+            order = await db.get(PayOrder, 17)
+            order.package_name = 'other.package'
 
         response = await self.supplement()
 
-        self.assertEqual(response.status_code, 409, response.text)
-        self.assertIn('用户', response.json()['detail'])
-        await self.assert_order_and_wallet(0, 5, 10, [])
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.assert_order_and_wallet(1, 105, 110, [100])
 
     async def test_search_by_order_number_and_status(self):
         response = await self.client.get('/admin/order', params={'keyword': 'test-order-17', 'status': 0})

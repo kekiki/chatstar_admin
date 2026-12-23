@@ -105,6 +105,19 @@ class CallRecordsTest(unittest.IsolatedAsyncioTestCase):
         today = await self.client.get('/admin/call_records?end_date=2026-12-10&end_reason=abnormal')
         self.assertIn('共 1 条', today.text)  # The AI attempt is at the next day's midnight.
 
+    async def test_renewal_subscription_failure_has_its_own_reason(self):
+        start = datetime(2026, 12, 10, 12)
+        async with self.sessions.begin() as db:
+            db.add(CallAudit(user_id=42, anchor_id=53, call_type='real', dialed_by='user',
+                             dialed_at=start, ended_at=start, duration_seconds=60,
+                             end_reason='renewal_subscription_missing'))
+        response = await self.client.get('/admin/call_records', params={
+            'end_reason': 'renewal_subscription_missing',
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('<td>续费时音视频订阅权限未恢复</td>', response.text)
+        self.assertIn('共 1 条', response.text)
+
     async def test_legacy_history_is_not_duplicated_and_does_not_invent_a_reason(self):
         response = await self.client.get('/admin/call_records')
         self.assertIn('共 4 条', response.text)

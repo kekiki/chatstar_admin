@@ -48,6 +48,7 @@ ABNORMAL_REASONS = {
     'playback_failed': '录播播放失败',
     'renew_failed': '续费失败',
     'renewal_livekit_unavailable': '续费时通话服务不可用',
+    'renewal_subscription_missing': '续费时音视频订阅权限未恢复',
     'renewal_tracks_missing': '续费时缺少音视频轨道',
     'enable_subscriptions': '订阅音视频失败',
     'enable_subscriptions_timeout': '订阅音视频超时',

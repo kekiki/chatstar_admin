@@ -19,30 +19,36 @@
     .user-table {
         font-size: 0.8rem;
     }
+
     .user-table th,
     .user-table td {
         white-space: nowrap;
         vertical-align: middle;
         padding: 0.45rem 0.6rem;
     }
+
     .user-table th {
         font-weight: 600;
     }
+
     .user-table .ellipsis-cell {
         max-width: 120px;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
     }
+
     .user-table .small-cell {
         max-width: 80px;
     }
+
     .user-table .avatar-cell img {
         width: 34px;
         height: 34px;
         border-radius: 50%;
         object-fit: cover;
     }
+
     .user-table .user-actions {
         min-width: 120px;
     }
@@ -64,6 +70,8 @@
                     <th>IP</th>
                     <th>语言</th>
                     <th class="small-cell">余额</th>
+                    <th class="small-cell">通话卡</th>
+                    <th class="small-cell">匹配卡</th>
                     <th class="small-cell">VIP</th>
                     <th class="ellipsis-cell">VIP到期</th>
                     <th title="最近一次有效上报的版本；未上报时显示注册版本">最近使用 App 版本</th>
@@ -91,7 +99,8 @@
                         <span class="badge bg-secondary">否</span>
                         {% endif %}
                     </td>
-                    <td class="ellipsis-cell" title="{% for app in apps %}{% if app.package_name == item.package_name %}{{ app.app_name }}{% endif %}{% endfor %}">
+                    <td class="ellipsis-cell"
+                        title="{% for app in apps %}{% if app.package_name == item.package_name %}{{ app.app_name }}{% endif %}{% endfor %}">
                         {% for app in apps %}
                         {% if app.package_name == item.package_name %}
                         {{ app.app_name }}
@@ -122,8 +131,11 @@
                     </td>
                     <td class="ellipsis-cell" title="{{ item.country or '-' }}">{{ item.country or '-' }}</td>
                     <td class="ellipsis-cell" title="{{ item.ip or '-' }}">{{ item.ip or '-' }}</td>
-                    <td class="ellipsis-cell" title="{{ item.language_name or '-' }}">{{ item.language_name or '-' }}</td>
+                    <td class="ellipsis-cell" title="{{ item.language_name or '-' }}">{{ item.language_name or '-' }}
+                    </td>
                     <td class="small-cell">{{ item.balance }}</td>
+                    <td class="small-cell call-card-count">{{ item.call_card_num or 0 }}</td>
+                    <td class="small-cell match-card-count">{{ item.match_card_num or 0 }}</td>
                     <td class="small-cell">
                         {% if item.vip_expire_time and item.vip_expire_time > current_timestamp %}
                         <span class="badge bg-success">是</span>
@@ -140,14 +152,16 @@
                     </td>
                     <td class="app-version">
                         {% if item.last_app_version %}
-                        {{ item.last_app_version }}{% if item.last_app_build_number %} ({{ item.last_app_build_number }}){% endif %}
+                        {{ item.last_app_version }}{% if item.last_app_build_number %} ({{ item.last_app_build_number
+                        }}){% endif %}
                         {% elif item.registration_app_version %}
                         {{ item.registration_app_version }} <span class="text-muted">（注册版本）</span>
                         {% else %}
                         <span class="text-muted">未上报</span>
                         {% endif %}
                     </td>
-                    <td class="app-version-reported-at">{{ item.last_app_version_reported_at | version_report_time }}</td>
+                    <td class="app-version-reported-at">{{ item.last_app_version_reported_at | version_report_time }}
+                    </td>
                     <td>
                         {% if item.account_status is none %}
                         <span class="badge bg-success">正常</span>
@@ -195,17 +209,13 @@
                         {% endif %}
                     </td>
                     <td class="user-actions">
-                        <button class="btn btn-sm btn-warning edit-user-btn"
-                                data-user-id="{{ item.user_id }}"
-                                data-nickname="{{ item.nickname or '' }}"
-                                data-country="{{ item.country or '' }}"
-                                data-balance="{{ item.balance }}"
-                                data-vip-expire-time="{{ item.vip_expire_time or 0 }}"
-                                data-account-status="{{ item.account_status }}"
-                                data-ip-status="{{ item.ip_status }}"
-                                data-device-status="{{ item.device_status }}">编辑</button>
+                        <button class="btn btn-sm btn-warning edit-user-btn" data-user-id="{{ item.user_id }}"
+                            data-nickname="{{ item.nickname or '' }}" data-country="{{ item.country or '' }}"
+                            data-balance="{{ item.balance }}" data-vip-expire-time="{{ item.vip_expire_time or 0 }}"
+                            data-account-status="{{ item.account_status }}" data-ip-status="{{ item.ip_status }}"
+                            data-device-status="{{ item.device_status }}">编辑</button>
                         <button class="btn btn-sm btn-info change-password-btn ms-1"
-                                data-user-id="{{ item.user_id }}">修改密码</button>
+                            data-user-id="{{ item.user_id }}">修改密码</button>
                     </td>
                 </tr>
                 {% endfor %}
@@ -253,7 +263,8 @@
                     </div>
                     <div class="mb-3">
                         <label>VIP到期时间</label>
-                        <input type="datetime-local" name="vip_expire_time" id="editVipExpireTime" class="form-control" placeholder="请选择VIP到期时间">
+                        <input type="datetime-local" name="vip_expire_time" id="editVipExpireTime" class="form-control"
+                            placeholder="请选择VIP到期时间">
                     </div>
                     <div class="mb-3">
                         <label>账户状态</label>
@@ -318,62 +329,62 @@
 </div>
 
 <script>
-setupModalEnter('editUserModal', 'submitEditUser');
-setupModalEnter('changePasswordModal', 'submitChangePassword');
+    setupModalEnter('editUserModal', 'submitEditUser');
+    setupModalEnter('changePasswordModal', 'submitChangePassword');
 
-function toDatetimeLocal(timestamp) {
-    if (!timestamp || timestamp <= 0) return "";
-    const date = new Date(timestamp * 1000);
-    const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-    return localDate.toISOString().slice(0, 16);
-}
+    function toDatetimeLocal(timestamp) {
+        if (!timestamp || timestamp <= 0) return "";
+        const date = new Date(timestamp * 1000);
+        const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+        return localDate.toISOString().slice(0, 16);
+    }
 
-function fromDatetimeLocal(value) {
-    if (!value) return 0;
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? 0 : Math.floor(date.getTime() / 1000);
-}
+    function fromDatetimeLocal(value) {
+        if (!value) return 0;
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? 0 : Math.floor(date.getTime() / 1000);
+    }
 
-$(".edit-user-btn").click(function(){
-    const btn = $(this);
-    $("#editUserId").val(btn.attr("data-user-id"));
-    $("#editNickname").val(btn.attr("data-nickname"));
-    $("#editCountry").val(btn.attr("data-country"));
-    $("#editBalance").val(btn.attr("data-balance"));
-    $("#editVipExpireTime").val(toDatetimeLocal(btn.attr("data-vip-expire-time")));
-    $("#editAccountStatus").val(btn.attr("data-account-status") || "");
-    $("#editIpStatus").val(btn.attr("data-ip-status") || "");
-    $("#editDeviceStatus").val(btn.attr("data-device-status") || "");
-    new bootstrap.Modal("#editUserModal").show();
-})
+    $(".edit-user-btn").click(function () {
+        const btn = $(this);
+        $("#editUserId").val(btn.attr("data-user-id"));
+        $("#editNickname").val(btn.attr("data-nickname"));
+        $("#editCountry").val(btn.attr("data-country"));
+        $("#editBalance").val(btn.attr("data-balance"));
+        $("#editVipExpireTime").val(toDatetimeLocal(btn.attr("data-vip-expire-time")));
+        $("#editAccountStatus").val(btn.attr("data-account-status") || "");
+        $("#editIpStatus").val(btn.attr("data-ip-status") || "");
+        $("#editDeviceStatus").val(btn.attr("data-device-status") || "");
+        new bootstrap.Modal("#editUserModal").show();
+    })
 
-$("#submitEditUser").click(function(){
-    const form = $("#editUserForm");
-    apiRequest("/admin/api/update_user", "PUT", {
-        user_id: parseInt(form.find("[name=user_id]").val()),
-        nickname: form.find("[name=nickname]").val(),
-        country: form.find("[name=country]").val(),
-        vip_expire_time: fromDatetimeLocal(form.find("[name=vip_expire_time]").val()),
-        account_status: form.find("[name=account_status]").val(),
-        ip_status: form.find("[name=ip_status]").val(),
-        device_status: form.find("[name=device_status]").val()
-    }, {onSuccess: function(){ bootstrap.Modal.getInstance(document.getElementById('editUserModal'))?.hide(); setTimeout(function(){ location.reload(); }, 800); }});
-})
+    $("#submitEditUser").click(function () {
+        const form = $("#editUserForm");
+        apiRequest("/admin/api/update_user", "PUT", {
+            user_id: parseInt(form.find("[name=user_id]").val()),
+            nickname: form.find("[name=nickname]").val(),
+            country: form.find("[name=country]").val(),
+            vip_expire_time: fromDatetimeLocal(form.find("[name=vip_expire_time]").val()),
+            account_status: form.find("[name=account_status]").val(),
+            ip_status: form.find("[name=ip_status]").val(),
+            device_status: form.find("[name=device_status]").val()
+        }, { onSuccess: function () { bootstrap.Modal.getInstance(document.getElementById('editUserModal'))?.hide(); setTimeout(function () { location.reload(); }, 800); } });
+    })
 
-$(".change-password-btn").click(function(){
-    $("#changePasswordUserId").val($(this).attr("data-user-id"));
-    $("#newPassword").val("");
-    new bootstrap.Modal("#changePasswordModal").show();
-})
+    $(".change-password-btn").click(function () {
+        $("#changePasswordUserId").val($(this).attr("data-user-id"));
+        $("#newPassword").val("");
+        new bootstrap.Modal("#changePasswordModal").show();
+    })
 
-$("#submitChangePassword").click(function(){
-    const form = $("#changePasswordForm");
-    const new_password = form.find("[name=new_password]").val();
-    if (!new_password) { showToast("请输入新密码", "warning"); return; }
-    apiRequest("/admin/api/change_password", "PUT", {
-        user_id: parseInt(form.find("[name=user_id]").val()),
-        new_password
-    }, {onSuccess: function(){ bootstrap.Modal.getInstance(document.getElementById('changePasswordModal'))?.hide(); }});
-})
+    $("#submitChangePassword").click(function () {
+        const form = $("#changePasswordForm");
+        const new_password = form.find("[name=new_password]").val();
+        if (!new_password) { showToast("请输入新密码", "warning"); return; }
+        apiRequest("/admin/api/change_password", "PUT", {
+            user_id: parseInt(form.find("[name=user_id]").val()),
+            new_password
+        }, { onSuccess: function () { bootstrap.Modal.getInstance(document.getElementById('changePasswordModal'))?.hide(); } });
+    })
 </script>
 {% endblock %}

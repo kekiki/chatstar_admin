@@ -148,7 +148,7 @@ class AdminUserRoutesTest(unittest.TestCase):
 
 
 class AdminUserListTest(unittest.IsolatedAsyncioTestCase):
-    async def test_review_and_linked_host_columns(self):
+    async def test_review_linked_host_and_remaining_card_columns(self):
         engine = create_async_engine('sqlite+aiosqlite://')
         self.addAsyncCleanup(engine.dispose)
         sessions = async_sessionmaker(engine)
@@ -163,14 +163,18 @@ class AdminUserListTest(unittest.IsolatedAsyncioTestCase):
         async with sessions.begin() as db:
             db.add_all([
                 AppUser(id=1, user_id=1001, is_review=True, created_time=4, agent='ChatStar,1.0.0,100',
+                        call_card_num=7, match_card_num=3,
                         last_app_version='2.1.0', last_app_build_number='210', last_app_version_reported_at=1700000000),
-                AppUser(id=2, user_id=1002, is_review=False, created_time=3, agent='ChatStar,1.1.0,110'),
+                AppUser(id=2, user_id=1002, is_review=False, created_time=3, agent='ChatStar,1.1.0,110',
+                        call_card_num=0, match_card_num=5),
                 AppUser(id=3, user_id=1003, created_time=2),  # Stale applicant ID.
                 AppUser(id=4, user_id=1004, created_time=1),  # Linked host no longer exists.
                 AppUser(id=5, user_id=1005, created_time=0),  # No application.
                 AppUser(id=11, user_id=9001, is_anchor=True),
                 AppUser(id=12, user_id=9002, is_anchor=True),
             ])
+            await db.flush()
+            await db.execute(text('UPDATE app_users SET call_card_num = NULL, match_card_num = NULL WHERE id = 3'))
 
         async def db_override():
             async with sessions() as db:
@@ -186,6 +190,12 @@ class AdminUserListTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('>是否审核</th>', response.text)
         self.assertIn('>关联主播ID</th>', response.text)
+        self.assertIn('>剩余通话卡</th>', response.text)
+        self.assertIn('>剩余匹配卡</th>', response.text)
+        self.assertEqual(re.findall(r'<td class="small-cell call-card-count">(\d+)</td>', response.text),
+                         ['7', '0', '0', '0', '0'])
+        self.assertEqual(re.findall(r'<td class="small-cell match-card-count">(\d+)</td>', response.text),
+                         ['3', '5', '0', '0', '0'])
         self.assertEqual(re.findall(r'<td class="linked-host-id">([^<]*)</td>', response.text), ['9001', '', '', '', ''])
         self.assertEqual(re.findall(r'<td class="small-cell review-status">\s*<span[^>]*>([是否])</span>', response.text),
                          ['是', '否', '否', '否', '否'])

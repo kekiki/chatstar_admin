@@ -1,0 +1,129 @@
+{% extends 'base.html' %}
+{% block content %}
+{% set assets = [('diamonds', '钻石'), ('call_cards', '通话卡'), ('match_cards', '匹配卡'), ('chat_cards', '聊天卡')] %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h2 class="mb-0">新用户奖励</h2>
+    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#reward-modal"
+            {% if not unconfigured_apps %}disabled{% endif %}>新增配置</button>
+</div>
+<p class="text-muted">每个 APP 只能有一条配置。启用后，仅发放给之后首次注册的合资格账号，同一设备最多领取一次。关闭或删除不会补发或扣回奖励。</p>
+<form class="d-flex flex-wrap align-items-center gap-2 mb-3" method="get">
+    <label for="filter-package">筛选 APP</label>
+    <select id="filter-package" name="package_name" class="form-select w-auto">
+        <option value="">全部 APP</option>
+        {% for app in apps if app.package_name %}
+        <option value="{{ app.package_name }}" {% if app.package_name == selected_package %}selected{% endif %}>
+            {{ app.app_name or app.package_name }}（{{ app.package_name }}）
+        </option>
+        {% endfor %}
+    </select>
+    <button class="btn btn-outline-primary" type="submit">查询</button>
+    <a class="btn btn-outline-secondary" href="/admin/new_user_rewards">重置</a>
+</form>
+<div class="table-responsive">
+    <table class="table table-striped table-hover align-middle">
+        <thead><tr>
+            <th scope="col">APP</th><th scope="col">状态</th>
+            {% for _, label in assets %}<th scope="col">{{ label }}</th>{% endfor %}
+            <th scope="col">操作</th>
+        </tr></thead>
+        <tbody>
+        {% for app, reward in rows %}
+        <tr>
+            <td>{{ app.app_name or '未命名' }} <span class="text-muted">{{ app.package_name }}</span></td>
+            <td><span class="badge {% if reward.enabled %}text-bg-success{% else %}text-bg-secondary{% endif %}">{{ '已启用' if reward.enabled else '已关闭' }}</span></td>
+            {% for key, _ in assets %}<td>{{ reward|attr(key) }}</td>{% endfor %}
+            <td class="text-nowrap">
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#reward-modal"
+                        data-package="{{ app.package_name }}" data-enabled="{{ 'true' if reward.enabled else 'false' }}"
+                        {% for key, _ in assets %}data-{{ key }}="{{ reward|attr(key) }}" {% endfor %}>编辑</button>
+                <button type="button" class="btn btn-sm btn-outline-danger delete-reward" data-package="{{ app.package_name }}">删除</button>
+            </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="text-center text-muted py-4">暂无新用户奖励配置</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="modal fade" id="reward-modal" tabindex="-1" aria-labelledby="reward-title" aria-hidden="true">
+    <div class="modal-dialog">
+        <form id="reward-form" class="modal-content">
+            <div class="modal-header">
+                <h5 id="reward-title" class="modal-title">新增配置</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <label for="reward-package" class="form-label">APP</label>
+                <select id="reward-package" name="package_name" class="form-select mb-3" required>
+                    <option value="">请选择 APP</option>
+                    {% for app in apps if app.package_name %}
+                    <option value="{{ app.package_name }}" {% if app not in unconfigured_apps %}disabled{% endif %}>
+                        {{ app.app_name or app.package_name }}（{{ app.package_name }}）
+                    </option>
+                    {% endfor %}
+                </select>
+                <div class="row g-3 mb-3">
+                    {% for key, label in assets %}
+                    <div class="col-6">
+                        <label for="reward-{{ key }}" class="form-label">{{ label }}</label>
+                        <input id="reward-{{ key }}" name="{{ key }}" class="form-control" type="number"
+                               min="0" max="{{ max_amount }}" step="1" required value="0">
+                    </div>
+                    {% endfor %}
+                </div>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" role="switch" id="reward-enabled" name="enabled">
+                    <label for="reward-enabled" class="form-check-label">启用奖励</label>
+                </div>
+                <div class="form-text">数量为 0 的项目不发放；四项均为 0 时不发放奖励。</div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" type="button" data-bs-dismiss="modal">取消</button>
+                <button class="btn btn-primary" id="save-reward" type="submit">保存</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+(() => {
+    const endpoint = '/admin/api/new_user_rewards';
+    const keys = {{ assets|map(attribute=0)|list|tojson }};
+    const modal = document.getElementById('reward-modal');
+    const form = document.getElementById('reward-form');
+    const packageSelect = form.elements.package_name;
+    const save = document.getElementById('save-reward');
+    let editing = '';
+
+    modal.addEventListener('show.bs.modal', event => {
+        const trigger = event.relatedTarget;
+        editing = trigger.dataset.package || '';
+        form.reset();
+        document.getElementById('reward-title').textContent = editing ? '编辑配置' : '新增配置';
+        packageSelect.disabled = Boolean(editing);
+        packageSelect.value = editing;
+        if (editing) {
+            form.elements.enabled.checked = trigger.dataset.enabled === 'true';
+            for (const key of keys) form.elements[key].value = trigger.dataset[key];
+        }
+    });
+    const reload = () => window.location.reload();
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        const data = {enabled: form.elements.enabled.checked};
+        for (const key of keys) data[key] = form.elements[key].valueAsNumber;
+        if (!editing) data.package_name = packageSelect.value;
+        save.disabled = true;
+        apiRequest(editing ? `${endpoint}/${encodeURIComponent(editing)}` : endpoint,
+            editing ? 'PUT' : 'POST', data, {onSuccess: reload}).finally(() => { save.disabled = false; });
+    });
+    document.querySelectorAll('.delete-reward').forEach(button => button.addEventListener('click', () => {
+        if (!window.confirm('确定删除该 APP 的新用户奖励配置？已发放的奖励不会扣回。')) return;
+        button.disabled = true;
+        apiRequest(`${endpoint}/${encodeURIComponent(button.dataset.package)}`, 'DELETE', null,
+            {onSuccess: reload}).finally(() => { button.disabled = false; });
+    }));
+})();
+</script>
+{% endblock %}

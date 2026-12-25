@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, Depends, Query, Body, File, UploadFile
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, or_, cast, String
+from sqlalchemy import select, or_, cast, String, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from tools import get_page_params, paginate_query
@@ -45,10 +45,19 @@ async def task_list(
         q = q.where(models.Task.audience == audience)
 
     page_data = await paginate_query(db, q, offset, page_size)
+    # The picker is independent of the visible page, filters, and task status.
+    task = models.Task
+    icon_options = (await db.execute(
+        select(task.icon, func.min(task.name).label("task_name"))
+        .where(func.trim(task.icon) != "")
+        .group_by(task.icon)
+        .order_by(func.max(task.id).desc())
+    )).all()
     return templates.TemplateResponse(request, "task_list.html", {
         "request": request,
         "active_menu": "task",
         "page_data": page_data,
+        "icon_options": icon_options,
         "keyword": keyword,
         "category": category,
         "audience": audience

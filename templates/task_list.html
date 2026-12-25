@@ -40,6 +40,9 @@
         font-size: 0.85rem;
     }
     .task-table th { font-weight: 600; }
+    .task-icon-preview img { width: 80px; height: 80px; object-fit: contain; }
+    .task-icon-options { max-height: 220px; overflow-y: auto; }
+    .task-icon-options img { width: 42px; height: 42px; object-fit: contain; }
     .task-table .ellipsis-cell {
         max-width: 150px;
         overflow: hidden;
@@ -162,6 +165,38 @@
     <option value="recharge_times">充值次数</option>
 </datalist>
 
+<template id="taskIconOptions">
+    {% if icon_options %}
+    <div class="row row-cols-3 g-2">
+        {% for option in icon_options %}
+        <div class="col">
+            <button type="button" class="btn btn-outline-secondary btn-sm w-100" data-task-icon="{{ option.icon }}"
+                    title="{{ option.task_name or '任务图标' }}">
+                <img src="{{ option.icon }}" alt="" loading="lazy">
+                <span class="d-block text-truncate">{{ option.task_name or '任务图标' }}</span>
+            </button>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-muted small mb-0">暂无可复用的任务图标，请上传新图标。</p>
+    {% endif %}
+</template>
+
+{% macro task_icon_field(prefix) %}
+<div class="mb-3">
+    <label class="d-block" for="{{ prefix }}TaskIconFile">任务图标</label>
+    <input type="file" name="icon_file" id="{{ prefix }}TaskIconFile" class="form-control" accept="image/*">
+    <input type="hidden" name="icon">
+    <details class="task-icon-picker mt-2">
+        <summary class="btn btn-outline-secondary btn-sm">选择已有图标</summary>
+        <div class="task-icon-options border rounded p-2 mt-2"></div>
+    </details>
+    <div class="task-icon-preview"></div>
+    <div class="form-text task-icon-status" role="status"></div>
+</div>
+{% endmacro %}
+
 {% macro audience_field() %}
 <div class="mb-3">
     <label>任务对象</label>
@@ -191,12 +226,7 @@
                         <label>任务描述</label>
                         <input type="text" name="desc" class="form-control">
                     </div>
-                    <div class="mb-3">
-                        <label>任务图标</label>
-                        <input type="file" name="icon_file" id="addTaskIconFile" class="form-control" accept="image/*">
-                        <input type="hidden" name="icon" id="addTaskIcon">
-                        <div id="addTaskIconPreview" class="mt-2"></div>
-                    </div>
+                    {{ task_icon_field('add') }}
                     {{ audience_field() }}
                     <div class="mb-3">
                         <label>任务分类</label>
@@ -275,12 +305,7 @@
                         <label>任务描述</label>
                         <input type="text" name="desc" id="editTaskDesc" class="form-control">
                     </div>
-                    <div class="mb-3">
-                        <label>任务图标</label>
-                        <input type="file" name="icon_file" id="editTaskIconFile" class="form-control" accept="image/*">
-                        <input type="hidden" name="icon" id="editTaskIcon">
-                        <div id="editTaskIconPreview" class="mt-2"></div>
-                    </div>
+                    {{ task_icon_field('edit') }}
                     {{ audience_field() }}
                     <div class="mb-3">
                         <label>任务分类</label>
@@ -341,41 +366,98 @@
 </div>
 
 <script>
-setupModalEnter('addTaskModal', 'submitAddTask');
-setupModalEnter('editTaskModal', 'submitEditTask');
+function setupTaskIconField(formId, saveButtonId) {
+    const form = document.getElementById(formId);
+    const modal = form.closest('.modal');
+    const saveButton = document.getElementById(saveButtonId);
+    const urlInput = form.elements.icon;
+    const fileInput = form.elements.icon_file;
+    const picker = form.querySelector('.task-icon-picker');
+    const summary = picker.querySelector('summary');
+    const options = picker.querySelector('.task-icon-options');
+    const preview = form.querySelector('.task-icon-preview');
+    const status = form.querySelector('.task-icon-status');
+    let upload = null;
 
-async function uploadFile(url, fileInput, previewId, urlInputId) {
-    const file = fileInput.files[0];
-    if (!file) return null;
-    const formData = new FormData();
-    formData.append('file', file);
-    $(previewId).html('<div class="spinner-border text-primary spinner-border-sm" role="status"></div>');
-    fileInput.disabled = true;
-    try {
-        const res = await fetch(url, {method: 'POST', body: formData});
-        const data = await res.json();
-        if (res.ok && data.code === 200) {
-            $(previewId).html('<img src="' + data.url + '" style="width:80px;height:80px;object-fit:contain;">');
-            $(urlInputId).val(data.url);
-            fileInput.disabled = false;
-            return data.url;
-        } else {
-            showToast(data.msg || '上传失败', 'error');
-            $(previewId).html('');
-            fileInput.disabled = false;
-            return null;
+    function setIcon(url) {
+        urlInput.value = url;
+        preview.replaceChildren();
+        if (url) {
+            const image = document.createElement('img');
+            image.src = url;
+            image.alt = '当前任务图标';
+            image.className = 'mt-2';
+            preview.append(image);
         }
-    } catch (e) {
-        console.error(e);
-        showToast('上传失败', 'error');
-        $(previewId).html('');
-        fileInput.disabled = false;
-        return null;
     }
+
+    function finishUpload() {
+        upload = null;
+        fileInput.value = '';
+        saveButton.disabled = false;
+        status.textContent = '';
+    }
+
+    function cancelUpload() {
+        upload?.abort();
+        finishUpload();
+    }
+
+    picker.addEventListener('toggle', function() {
+        if (picker.open && !options.hasChildNodes()) {
+            options.append(document.getElementById('taskIconOptions').content.cloneNode(true));
+        }
+    });
+    options.addEventListener('click', function(event) {
+        const choice = event.target.closest('[data-task-icon]');
+        if (!choice) return;
+        cancelUpload();
+        setIcon(choice.dataset.taskIcon);
+        picker.open = false;
+        summary.focus();
+    });
+    fileInput.addEventListener('change', async function() {
+        const file = fileInput.files[0];
+        if (!file) return;
+        upload?.abort();
+        const controller = new AbortController();
+        upload = controller;
+        saveButton.disabled = true;
+        status.textContent = '正在上传图标…';
+        const body = new FormData();
+        body.append('file', file);
+        try {
+            const res = await fetch('/admin/api/upload_task_icon', {method: 'POST', body, signal: controller.signal});
+            const data = await res.json();
+            if (upload !== controller) return;
+            if (res.ok && data.code === 200 && data.url) {
+                setIcon(data.url);
+            } else {
+                showToast(data.msg || data.detail || '上传失败', 'error');
+            }
+        } catch {
+            if (upload === controller) showToast('上传失败，请重试', 'error');
+        } finally {
+            if (upload === controller) finishUpload();
+        }
+    });
+    modal.addEventListener('hide.bs.modal', function() {
+        cancelUpload();
+        picker.open = false;
+    });
+    // Enter on a picker button, summary, or file control should activate that
+    // control, not save the task.
+    form.addEventListener('keydown', function(event) {
+        if (event.key === 'Enter' && !event.isComposing && event.target.matches('input:not([type=file])')) {
+            event.preventDefault();
+            saveButton.click();
+        }
+    });
+    return setIcon;
 }
 
-$("#addTaskIconFile").change(function(){ uploadFile('/admin/api/upload_task_icon', this, "#addTaskIconPreview", "#addTaskIcon"); });
-$("#editTaskIconFile").change(function(){ uploadFile('/admin/api/upload_task_icon', this, "#editTaskIconPreview", "#editTaskIcon"); });
+const setAddTaskIcon = setupTaskIconField('addTaskForm', 'submitAddTask');
+const setEditTaskIcon = setupTaskIconField('editTaskForm', 'submitEditTask');
 
 function syncTaskFields(form) {
     const online = form.find('[name=type]').val().trim() === 'online_duration';
@@ -426,7 +508,7 @@ $(".edit-task-btn").click(function(){
     $("#editTaskId").val(btn.attr("data-id"));
     $("#editTaskName").val(btn.attr("data-name"));
     $("#editTaskDesc").val(btn.attr("data-desc"));
-    $("#editTaskIcon").val(btn.attr("data-icon"));
+    setEditTaskIcon(btn.attr("data-icon") || "");
     $("#editTaskNum").val(btn.attr("data-num"));
     $("#editTaskCategory").val(btn.attr("data-category"));
     $("#editTaskType").val(btn.attr("data-type"));
@@ -437,13 +519,8 @@ $(".edit-task-btn").click(function(){
     $("#editTaskChatCardNum").val(btn.attr("data-chat-card-num"));
     $("#editTaskSort").val(btn.attr("data-sort"));
     $("#editTaskStatus").val(btn.attr("data-status"));
-    if (btn.attr("data-icon")) {
-        $("#editTaskIconPreview").html('<img src="' + btn.attr("data-icon") + '" style="width:80px;height:80px;object-fit:contain;">');
-    } else {
-        $("#editTaskIconPreview").html('');
-    }
     syncTaskFields($("#editTaskForm"));
-    new bootstrap.Modal("#editTaskModal").show();
+    bootstrap.Modal.getOrCreateInstance("#editTaskModal").show();
 })
 
 $("#submitAddTask").click(function(){
@@ -454,8 +531,7 @@ $("#submitAddTask").click(function(){
         onSuccess: function(){
             form[0].reset();
             syncTaskFields(form);
-            $("#addTaskIcon").val('');
-            $("#addTaskIconPreview").html('');
+            setAddTaskIcon('');
             bootstrap.Modal.getInstance(document.getElementById('addTaskModal'))?.hide();
             setTimeout(function(){ location.reload(); }, 800);
         }

@@ -37,6 +37,8 @@ class AppUser(Base):
     chat_card_num = Column(Integer, default=0)
     is_anchor = Column(Boolean, default=False, index=True)
     is_real = Column(Boolean, nullable=False, default=False, server_default=false())
+    host_task_timezone = Column(String(64))
+    host_task_timezone_set_at_ms = Column(BigInteger)
     age = Column(Integer, default=20)
     follow_count = Column(Integer, default=0)
     fans_count = Column(Integer, default=0)

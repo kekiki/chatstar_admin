@@ -237,7 +237,14 @@ class AdminAnchorListTest(unittest.IsolatedAsyncioTestCase):
             (9003, -200, ASSET_DIAMOND, TRANSACTION_REFUND),
             (9003, 900, ASSET_DIAMOND, TRANSACTION_PURCHASE),
             (9003, 1000, ASSET_CALL_CARD, TRANSACTION_CALL),
+            (9004, 300, ASSET_DIAMOND, TRANSACTION_CHAT),  # Real host without confirmed USD earnings.
             (9001, 1200, ASSET_DIAMOND, TRANSACTION_GIFT),
+            (9001, 600, ASSET_DIAMOND, TRANSACTION_CALL),
+            (9001, 200, ASSET_DIAMOND, TRANSACTION_MATCH),
+            (9001, 100, ASSET_DIAMOND, TRANSACTION_CHAT),
+            (9001, -100, ASSET_DIAMOND, TRANSACTION_REFUND),
+            (9001, 900, ASSET_DIAMOND, TRANSACTION_PURCHASE),
+            (9001, 1000, ASSET_CALL_CARD, TRANSACTION_CALL),
             (9005, 5000, ASSET_DIAMOND, TRANSACTION_GIFT),
         ]
         async with sessions.begin() as db:
@@ -265,7 +272,7 @@ class AdminAnchorListTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(re.findall(r'<td class="anchor-type">\s*<span[^>]*>([^<]+)', response.text),
                          ['真人主播', '真人主播', '真人主播', 'AI 主播'])
         self.assertEqual(re.findall(r'<td class="text-end diamond-earnings">([^<]+)', response.text),
-                         ['5,500', '0', '0', '1,200'])
+                         ['—', '—', '—', '2,100'])
         self.assertEqual(re.findall(r'<td class="text-end usd-earnings">([^<]+)', response.text),
                          ['1.299999', '0.000000', '—', '—'])
 

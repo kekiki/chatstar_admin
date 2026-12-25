@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from routers.host_settlement import (Admin, DB, check_csrf, csrf_token, guild_schema_ready, lock, lock_config,
-                                     new_host_identity, notify_applicant, now, parse_fee, parse_share_bps,
+                                     activate_host_account, notify_applicant, now, parse_fee, parse_share_bps,
                                      row, templates)
 
 URL = '/admin/host-settlement/guilds'
@@ -93,6 +93,7 @@ async def host_application(db, profile):
 async def start_membership(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
                            guild_id: int = Form(..., gt=0), user_id: int = Form(..., gt=0),
                            mode: Literal['guild_collect', 'platform_split'] = Form(...),
+                           onboarding: Literal['existing', 'new'] = Form(...),
                            contract_reference: str = Form(..., min_length=1, max_length=128),
                            host_share_percent: str | None = Form(None, max_length=6),
                            host_paypal: str | None = Form(None, max_length=254),
@@ -103,7 +104,7 @@ async def start_membership(request: Request, admin: Admin, db: DB, csrf: str = F
     await require_schema(db)
     reference = contract_reference.strip()
     if not verified or not reference:
-        raise HTTPException(422, '请核验本人、成年资格、主播同意和已签合同，再填写凭证编号')
+        raise HTTPException(422, '请核验主播本人、成年资格及主播同意，并填写可查证的已签合同编号或签署凭证编号')
     host_bps, host_email = 0, None
     if mode == 'platform_split':
         host_bps = parse_share_bps(host_share_percent or '', '主播分账比例')
@@ -135,24 +136,27 @@ async def start_membership(request: Request, admin: Admin, db: DB, csrf: str = F
     at = now()
     if app and app['status'] in ('exiting', 'exited', 'closed'):
         raise HTTPException(409, '退出或关闭中的主播不能直接加入公会')
-    if not host['is_anchor']:
+    if onboarding == 'new' and (host['is_anchor'] or (app and app['host_account_id'])):
+        raise HTTPException(409, '该账号已有主播身份，请选择「绑定现有主播」')
+    if onboarding == 'existing' and not host['is_anchor']:
+        raise HTTPException(409, '该账号尚未开通主播身份，请选择「将普通用户转为主播」')
+    if onboarding == 'new':
         country, languages = (country or '').strip(), (languages or '').strip()
-        if not country or not languages or (app and app['host_account_id']):
-            raise HTTPException(422, '新主播请填写国家和语言，且不得替换已有独立主播号')
-        host_id, uid = await new_host_identity(db, owner_id, {'country': country})
+        if not country or not languages:
+            raise HTTPException(422, '首次开通主播须填写工作所在国家或地区，以及主播会使用的语言')
+        uid = owner['user_id']
+        await activate_host_account(db, owner_id, uid)
         if app:
             await db.execute(text('''UPDATE host_applications SET country = :country, languages = :languages,
-                host_account_id = :hid, host_user_id = :uid, paypal_email = NULL, paypal_agreement_version = NULL,
-                rejection_reason = NULL WHERE account_id = :id'''),
-                dict(country=country, languages=languages, hid=host_id, uid=uid, id=owner_id))
+                paypal_email = NULL, paypal_agreement_version = NULL, rejection_reason = NULL WHERE account_id = :id'''),
+                dict(country=country, languages=languages, id=owner_id))
         else:
-            await db.execute(text('''INSERT INTO host_applications (account_id, user_id, host_account_id, host_user_id,
+            await db.execute(text('''INSERT INTO host_applications (account_id, user_id,
                 country, languages, status, updated_at, reviewed_by)
-                VALUES (:id, :owner_uid, :hid, :uid, :country, :languages, 'active', :at, :admin)'''),
-                dict(id=owner_id, owner_uid=owner['user_id'], hid=host_id, uid=uid, country=country,
-                     languages=languages, at=at, admin=admin))
-        notify_applicant(db, owner['user_id'], '公会主播身份已开通，可在「我的」切换主播身份。' if owner['language_code'] == 'zh'
-                         else 'Your guild host profile is ready. Switch profiles in Me to start hosting.')
+                VALUES (:id, :uid, :country, :languages, 'active', :at, :admin)'''),
+                dict(id=owner_id, uid=uid, country=country, languages=languages, at=at, admin=admin))
+        notify_applicant(db, uid, '原账号已变更为公会主播，用户 ID 不变。' if owner['language_code'] == 'zh'
+                         else 'Your account is now a guild host with the same user ID.')
     elif not host['is_real'] or not app or app['status'] not in ('active', 'paused'):
         # Old diamond-wallet calls use a different billing path; do not convert them implicitly.
         raise HTTPException(409, '仅已纳入美元结算的真人主播可转入公会；旧钻石主播需单独迁移')

@@ -8,6 +8,7 @@ from tools import get_page_params, paginate_query
 from r2_client import R2Client
 from image_utils import compress_image
 import models
+from models.task import AUDIENCE_HOST, AUDIENCE_USER, TYPE_ONLINE_DURATION
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
@@ -20,12 +21,13 @@ async def task_list(
     page_size: int = Query(20),
     keyword: str = Query("", description="全字段模糊搜索"),
     category: int = Query(-1, description="任务分类筛选"),
+    audience: str = Query("", description="任务对象筛选"),
     _user=Depends(lambda: None)
 ):
     from routers.auth import require_login
     _user = require_login(request, db)
     page, page_size, offset = get_page_params(page, page_size)
-    q = select(models.Task).order_by(models.Task.category.asc(), models.Task.sort.asc())
+    q = select(models.Task).order_by(models.Task.category.asc(), models.Task.sort.asc(), models.Task.id.asc())
 
     if keyword:
         q = q.where(
@@ -39,13 +41,17 @@ async def task_list(
     if category >= 0:
         q = q.where(models.Task.category == category)
 
+    if audience in (AUDIENCE_USER, AUDIENCE_HOST):
+        q = q.where(models.Task.audience == audience)
+
     page_data = await paginate_query(db, q, offset, page_size)
     return templates.TemplateResponse(request, "task_list.html", {
         "request": request,
         "active_menu": "task",
         "page_data": page_data,
         "keyword": keyword,
-        "category": category
+        "category": category,
+        "audience": audience
     })
 
 @router.post("/admin/api/upload_task_icon")
@@ -85,6 +91,19 @@ async def upload_task_icon(
     except Exception as e:
         return {"code": 500, "msg": f"上传失败: {str(e)}"}
 
+def task_validation(audience, category, task_type, num, diamonds, cards):
+    if audience not in (AUDIENCE_USER, AUDIENCE_HOST):
+        return "任务对象必须为用户或主播"
+    if task_type == TYPE_ONLINE_DURATION:
+        if category != 1:
+            return "在线时长仅支持每日任务"
+        if not 1 <= num <= 1440:
+            return "在线时长必须为 1–1440 分钟的整数"
+    if audience == AUDIENCE_HOST and (diamonds <= 0 or any(cards)):
+        return "主播任务仅支持大于 0 的钻石奖励，领取后计入主播收益"
+    return None
+
+
 @router.post("/admin/api/add_task")
 async def add_task(
     request: Request,
@@ -94,6 +113,7 @@ async def add_task(
     num: int = Body(0),
     category: int = Body(0),
     type: str = Body(""),
+    audience: str = Body(AUDIENCE_USER),
     reward_diamonds: int = Body(0),
     call_card_num: int = Body(0),
     match_card_num: int = Body(0),
@@ -109,9 +129,14 @@ async def add_task(
     if not name:
         return {"code": 400, "msg": "请填写任务名称"}
 
+    type = type.strip()
+    error = task_validation(audience, category, type, num, reward_diamonds, (call_card_num, match_card_num, chat_card_num))
+    if error:
+        return {"code": 400, "msg": error}
+
     new_task = models.Task(
         name=name, desc=desc, icon=icon, num=num,
-        category=category, type=type, reward_diamonds=reward_diamonds,
+        category=category, type=type, audience=audience, reward_diamonds=reward_diamonds,
         call_card_num=call_card_num, match_card_num=match_card_num, chat_card_num=chat_card_num,
         sort=sort, status=status
     )
@@ -130,6 +155,7 @@ async def update_task(
     num: int = Body(0),
     category: int = Body(0),
     type: str = Body(""),
+    audience: str | None = Body(None),
     reward_diamonds: int = Body(0),
     call_card_num: int = Body(0),
     match_card_num: int = Body(0),
@@ -147,6 +173,12 @@ async def update_task(
     if not task:
         return {"code": 404, "msg": "任务不存在"}
 
+    audience = task.audience if audience is None else audience
+    type = type.strip()
+    error = task_validation(audience, category, type, num, reward_diamonds, (call_card_num, match_card_num, chat_card_num))
+    if error:
+        return {"code": 400, "msg": error}
+
     if name:
         task.name = name
     task.desc = desc
@@ -154,6 +186,7 @@ async def update_task(
     task.num = num
     task.category = category
     task.type = type
+    task.audience = audience
     task.reward_diamonds = reward_diamonds
     task.call_card_num = call_card_num
     task.match_card_num = match_card_num
@@ -179,6 +212,6 @@ async def delete_task(
     task = result.scalar_one_or_none()
     if not task:
         return {"code": 404, "msg": "任务不存在"}
-    db.delete(task)
+    await db.delete(task)
     await db.commit()
     return {"code": 200, "msg": "删除成功"}

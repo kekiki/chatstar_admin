@@ -19,6 +19,7 @@ with patch.dict(os.environ, {
     **{f'R2_{name}': 'test' for name in ('ACCESS_KEY', 'SECRET_KEY', 'ACCOUNT_ID', 'BUCKET_NAME', 'ENDPOINT', 'PUBLIC_DOMAIN')},
 }):
     from auth import create_access_token
+    from routers.host_guild import router as guild_router
     from routers.host_settlement import csrf_token, get_db, review, router
 
 
@@ -82,12 +83,67 @@ class HostSettlementAdminTest(unittest.TestCase):
 
         app = FastAPI()
         app.include_router(router)
+        app.include_router(guild_router)
         app.dependency_overrides[get_db] = override_db
         self.client = TestClient(app, follow_redirects=False)
         self.addCleanup(self.client.close)
         token = create_access_token({'sub': 'test-admin'})
         self.client.cookies.set('admin_token', token)
         self.csrf = hashlib.sha256(('host-settlement:' + token).encode()).hexdigest()
+
+    def _guild_form(self):
+        with sqlite3.connect(self.path) as db:
+            db.executescript('''CREATE TABLE host_guilds (id INTEGER PRIMARY KEY, name TEXT, paypal_email TEXT);
+                CREATE TABLE host_guild_memberships (id INTEGER PRIMARY KEY, guild_id INTEGER,
+                    host_account_id INTEGER, host_user_id INTEGER, mode TEXT, host_bps INTEGER,
+                    host_paypal TEXT, guild_paypal TEXT, contract_reference TEXT, started_at TIMESTAMP,
+                    started_by TEXT, ended_at TIMESTAMP, ended_by TEXT);
+                CREATE TABLE guild_settlement_statements (id INTEGER PRIMARY KEY, recipient_id INTEGER,
+                    recipient_kind TEXT, month TEXT, status TEXT);
+                INSERT INTO host_guilds VALUES (1, 'Test Guild', 'guild@example.org');''')
+        return {
+            'csrf': self.csrf, 'guild_id': 1, 'user_id': 1234, 'onboarding': 'existing',
+            'mode': 'guild_collect', 'contract_reference': 'SIGNED-42', 'verified': 'true',
+        }
+
+    def test_guild_collect_existing_host_does_not_require_personal_fields(self):
+        path = '/admin/host-settlement/guilds'
+        form = self._guild_form()
+        with sqlite3.connect(self.path) as db:
+            db.execute('UPDATE app_users SET is_anchor = 1, is_real = 1 WHERE id = 12')
+            db.execute("UPDATE host_applications SET status = 'active' WHERE account_id = 12")
+        html = self.client.get(path).text
+        self.assertIn('id="member-split-fields" hidden disabled', html)
+        self.assertIn('id="member-new-fields" hidden disabled', html)
+        self.assertIn('本后台不生成合同', html)
+        self.assertEqual(self.client.post(path + '/members', data={**form, 'onboarding': 'new'}).status_code, 409)
+        self.assertEqual(self.client.post(path + '/members', data={**form, 'contract_reference': '  '}).status_code, 422)
+        self.assertEqual(self.client.post(path + '/members', data=form).status_code, 303)
+        self.assertIn('SIGNED-42', self.client.get(path).text)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT host_account_id, host_bps, host_paypal, contract_reference '
+                                        'FROM host_guild_memberships').fetchone(), (12, 0, None, 'SIGNED-42'))
+
+    def test_guild_first_time_host_requires_new_profile_fields_and_split_details(self):
+        path = '/admin/host-settlement/guilds/members'
+        form = self._guild_form()
+        country_and_languages = {'country': 'Philippines', 'languages': 'English'}
+        self.assertEqual(self.client.post(path, data={**form, **country_and_languages}).status_code, 409)
+        new_form = {**form, 'onboarding': 'new'}
+        self.assertEqual(self.client.post(path, data={**new_form, 'country': 'Philippines'}).status_code, 422)
+        split_form = {**new_form, **country_and_languages, 'mode': 'platform_split'}
+        self.assertEqual(self.client.post(path, data={**split_form, 'host_share_percent': '80'}).status_code, 422)
+        confirmed_split = {**split_form, 'host_share_percent': '80', 'host_paypal_verified': 'true'}
+        self.assertEqual(self.client.post(path, data=confirmed_split).status_code, 422)
+        self.assertEqual(self.client.post(path, data={**confirmed_split, 'host_paypal': 'host@example.org'}).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT host_account_id, host_user_id, country, languages, status '
+                                        'FROM host_applications WHERE account_id = 12').fetchone(),
+                             (None, None, 'Philippines', 'English', 'active'))
+            self.assertEqual(db.execute('SELECT id, user_id, is_anchor, is_real, balance FROM app_users').fetchall(),
+                             [(12, 1234, 1, 1, 500)])
+            self.assertEqual(db.execute('SELECT host_account_id, host_user_id, host_bps, host_paypal '
+                                        'FROM host_guild_memberships').fetchone(), (12, 1234, 8000, 'host@example.org'))
 
     def test_configuration_form_keeps_existing_values_and_can_save(self):
         path = '/admin/host-settlement'
@@ -258,32 +314,27 @@ class HostSettlementAdminTest(unittest.TestCase):
         self.assertEqual(self.client.post(path, data=data).status_code, 303)
         with sqlite3.connect(self.path) as db:
             users = db.execute('SELECT user_id, nickname, avatar, is_anchor, is_real, balance, follow_count FROM app_users ORDER BY id').fetchall()
-            self.assertEqual(len(users), 2)
-            self.assertEqual(users[0], (1234, 'Original User', 'uploads/original-avatar.jpg', 0, 0, 500, 3))
-            status, reviewer, owner_uid, host_uid = db.execute(
-                'SELECT status, reviewed_by, user_id, host_user_id FROM host_applications').fetchone()
-            self.assertEqual((status, reviewer, owner_uid), ('active', 'test-admin', 1234))
-            self.assertEqual(users[1], (host_uid, 'Original User', 'uploads/original-avatar.jpg', 1, 1, 0, 0))
+            self.assertEqual(users, [(1234, 'Original User', 'uploads/original-avatar.jpg', 1, 1, 500, 3)])
+            self.assertEqual(db.execute('SELECT status, reviewed_by, user_id, host_account_id, host_user_id '
+                                        'FROM host_applications').fetchone(), ('active', 'test-admin', 1234, None, None))
 
-    def test_activation_skips_existing_and_reserved_ids_on_legacy_schema(self):
+    def test_activation_waits_for_unfinished_realtime_calls(self):
         with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE app_users SET nickname = ' ', avatar = NULL WHERE id = 12")
             db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'v1', 'digest-v1', '2026-04-02')")
             db.execute("UPDATE host_applications SET paypal_agreement_version = 'v1'")
-            db.execute('INSERT INTO app_users (id, user_id) VALUES (45, 100000001), (46, 100000001)')
-            db.execute("INSERT INTO host_applications (account_id, status, host_user_id) VALUES (34, 'exited', 100000002)")
-        with patch('routers.host_settlement.randbelow', side_effect=[1, 2, 3]):
-            result = self.client.post('/admin/host-settlement/applications/12', data={
-                'action': 'activate', 'csrf': self.csrf, 'paypal_email': 'paypal@example.org', 'verified': 'true',
-            })
-        self.assertEqual(result.status_code, 303)
+            db.execute("UPDATE app_users SET call_price = 6500 WHERE id = 12")
+            db.execute("INSERT INTO realtime_call_billing VALUES ('waiting', 1234, 42, FALSE, FALSE)")
+        path = '/admin/host-settlement/applications/12'
+        data = {'action': 'activate', 'csrf': self.csrf, 'paypal_email': 'paypal@example.org', 'verified': 'true'}
+        self.assertEqual(self.client.post(path, data=data).status_code, 409)
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute('SELECT user_id FROM app_users ORDER BY id').fetchall(),
-                             [(1234,), (100000001,), (100000001,), (100000003,)])
-            self.assertEqual(db.execute('SELECT status, host_user_id FROM host_applications WHERE account_id = 12').fetchone(),
-                             ('active', 100000003))
-            self.assertEqual(db.execute('SELECT nickname, avatar FROM app_users WHERE user_id = 100000003').fetchone(),
-                             ('Host 100000003', None))
+            self.assertEqual(db.execute('SELECT is_anchor FROM app_users WHERE id = 12').fetchone(), (0,))
+            self.assertEqual(db.execute('SELECT status FROM host_applications').fetchone(), ('approved',))
+            db.execute("UPDATE realtime_call_billing SET finished = TRUE WHERE session_id = 'waiting'")
+        self.assertEqual(self.client.post(path, data=data).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT id, user_id, is_anchor, call_price FROM app_users').fetchall(),
+                             [(12, 1234, 1, 6500)])
 
     def test_reject_persists_reason_and_notifies_the_applicant_once(self):
         base = '/admin/host-settlement'
@@ -351,14 +402,15 @@ class HostSettlementAdminTest(unittest.TestCase):
             self.assertEqual(self.client.post(path, data=fields).status_code, 303)
         with sqlite3.connect(self.path) as db:
             state = db.execute('SELECT a.status, h.is_anchor, h.is_real FROM host_applications a '
-                               'JOIN app_users h ON a.host_account_id=h.id AND a.host_user_id=h.user_id').fetchall()
+                               'JOIN app_users h ON a.account_id=h.id AND a.user_id=h.user_id ').fetchall()
             self.assertEqual(state, [('active', 1, 1)])
             messages = db.execute('SELECT sender_id, receiver_id, content, replay_on_reconnect, refresh_assets_on_delivery '
                                   'FROM chat_messages').fetchall()
             self.assertEqual(len(messages), 1)
             sender, receiver, content, replay, refresh = messages[0]
             self.assertEqual((sender, receiver, replay, refresh), (999999, 1234, 1, 0))
-            self.assertIn('主播号已开通', content)
+            self.assertIn('用户 ID 不变', content)
+            self.assertEqual(db.execute('SELECT id, user_id FROM app_users').fetchall(), [(12, 1234)])
 
     def test_initial_approval_does_not_create_a_host(self):
         with sqlite3.connect(self.path) as db:

@@ -19,6 +19,14 @@
         </select>
     </div>
     <div class="col-auto">
+        <label>任务对象</label>
+        <select class="form-select" name="audience">
+            <option value="">全部</option>
+            <option value="user" {% if audience == 'user' %}selected{% endif %}>用户</option>
+            <option value="host" {% if audience == 'host' %}selected{% endif %}>主播</option>
+        </select>
+    </div>
+    <div class="col-auto">
         <button class="btn btn-primary">查询</button>
         <a href="/admin/task" class="btn btn-outline-secondary">重置</a>
     </div>
@@ -48,9 +56,10 @@
                     <th>任务名称</th>
                     <th class="ellipsis-cell">描述</th>
                     <th>图标</th>
+                    <th>对象</th>
                     <th>分类</th>
                     <th>类型</th>
-                    <th>天数/次数</th>
+                    <th>任务目标</th>
                     <th>钻石</th>
                     <th>通话卡</th>
                     <th>匹配卡</th>
@@ -71,6 +80,7 @@
                         <img src="{{ item.icon }}" style="width:32px;height:32px;object-fit:contain;">
                         {% else %}-{% endif %}
                     </td>
+                    <td>{{ '主播' if item.audience == 'host' else '用户' }}</td>
                     <td>
                         {% if item.category == 0 %}
                         <span class="badge bg-info">签到</span>
@@ -84,12 +94,12 @@
                     </td>
                     <td>
                         {% if item.type %}
-                        <span class="badge bg-primary">{{ item.type }}</span>
+                        <span class="badge bg-primary">{{ "在线时长" if item.type == "online_duration" else item.type }}</span>
                         {% else %}
                         <span class="badge bg-secondary">-</span>
                         {% endif %}
                     </td>
-                    <td>{{ item.num or 0 }}</td>
+                    <td>{{ item.num or 0 }}{% if item.type == "online_duration" %} 分钟{% endif %}</td>
                     <td>{{ item.reward_diamonds or 0 }}</td>
                     <td>{{ item.call_card_num or 0 }}</td>
                     <td>{{ item.match_card_num or 0 }}</td>
@@ -110,7 +120,8 @@
                                 data-icon="{{ item.icon or '' }}"
                                 data-num="{{ item.num or 0 }}"
                                 data-category="{{ item.category or 0 }}"
-                                data-type="{{ item.type or 0 }}"
+                                data-audience="{{ item.audience }}"
+                                data-type="{{ item.type or '' }}"
                                 data-reward-diamonds="{{ item.reward_diamonds or 0 }}"
                                 data-call-card-num="{{ item.call_card_num or 0 }}"
                                 data-match-card-num="{{ item.match_card_num or 0 }}"
@@ -129,15 +140,38 @@
         <nav>
             <ul class="pagination mb-0">
                 <li class="page-item {% if page_data.page == 1 %}disabled{% endif %}">
-                    <a class="page-link" href="/admin/task?keyword={{ keyword }}&category={{ category }}&page={{ page_data.page-1 }}">上一页</a>
+                    <a class="page-link" href="/admin/task?keyword={{ keyword | urlencode }}&category={{ category }}&audience={{ audience }}&page={{ page_data.page-1 }}">上一页</a>
                 </li>
                 <li class="page-item {% if page_data.page == page_data.total_pages %}disabled{% endif %}">
-                    <a class="page-link" href="/admin/task?keyword={{ keyword }}&category={{ category }}&page={{ page_data.page+1 }}">下一页</a>
+                    <a class="page-link" href="/admin/task?keyword={{ keyword | urlencode }}&category={{ category }}&audience={{ audience }}&page={{ page_data.page+1 }}">下一页</a>
                 </li>
             </ul>
         </nav>
     </div>
 </div>
+
+<datalist id="taskTypes">
+    <option value="online_duration">在线时长（分钟）</option>
+    <option value="follow_users">关注用户</option>
+    <option value="unlock_vip">解锁 VIP</option>
+    <option value="first_recharge">首充</option>
+    <option value="active_call">主动通话</option>
+    <option value="rate_app">应用评分</option>
+    <option value="send_gift">送礼</option>
+    <option value="match_times">匹配次数</option>
+    <option value="recharge_times">充值次数</option>
+</datalist>
+
+{% macro audience_field() %}
+<div class="mb-3">
+    <label>任务对象</label>
+    <select name="audience" class="form-select">
+        <option value="user">用户</option>
+        <option value="host">主播</option>
+    </select>
+    <div class="form-text host-reward-hint d-none">主播任务仅发放钻石，领取后按结算汇率计入主播收益。</div>
+</div>
+{% endmacro %}
 
 <!-- 新增任务弹窗 -->
 <div class="modal fade" id="addTaskModal" tabindex="-1">
@@ -163,6 +197,7 @@
                         <input type="hidden" name="icon" id="addTaskIcon">
                         <div id="addTaskIconPreview" class="mt-2"></div>
                     </div>
+                    {{ audience_field() }}
                     <div class="mb-3">
                         <label>任务分类</label>
                         <select name="category" class="form-select">
@@ -173,17 +208,18 @@
                     </div>
                     <div class="mb-3">
                         <label>任务类型</label>
-                        <input type="text" name="type" class="form-control" placeholder="请输入任务类型">
+                        <input type="text" name="type" class="form-control" list="taskTypes" placeholder="请选择或输入任务类型">
                     </div>
                     <div class="mb-3">
-                        <label>天数/次数</label>
+                        <label class="task-goal-label">天数/次数</label>
                         <input type="number" name="num" class="form-control" value="0">
+                        <div class="form-text online-task-hint d-none">在线时长仅用于每日任务。可分别添加多个档位，例如 30 分钟 / 1000 钻石、60 分钟 / 2000 钻石。</div>
                     </div>
                     <div class="mb-3">
                         <label>钻石奖励</label>
                         <input type="number" name="reward_diamonds" class="form-control" value="0">
                     </div>
-                    <div class="row g-2">
+                    <div class="row g-2 task-card-rewards">
                         <div class="col-md-4">
                             <label>通话卡</label>
                             <input type="number" name="call_card_num" class="form-control" value="0">
@@ -245,6 +281,7 @@
                         <input type="hidden" name="icon" id="editTaskIcon">
                         <div id="editTaskIconPreview" class="mt-2"></div>
                     </div>
+                    {{ audience_field() }}
                     <div class="mb-3">
                         <label>任务分类</label>
                         <select name="category" id="editTaskCategory" class="form-select">
@@ -255,17 +292,18 @@
                     </div>
                     <div class="mb-3">
                         <label>任务类型</label>
-                        <input type="text" name="type" id="editTaskType" class="form-control" placeholder="请输入任务类型">
+                        <input type="text" name="type" id="editTaskType" class="form-control" list="taskTypes" placeholder="请选择或输入任务类型">
                     </div>
                     <div class="mb-3">
-                        <label>天数/次数</label>
+                        <label class="task-goal-label">天数/次数</label>
                         <input type="number" name="num" id="editTaskNum" class="form-control" value="0">
+                        <div class="form-text online-task-hint d-none">在线时长仅用于每日任务。可分别添加多个档位，例如 30 分钟 / 1000 钻石、60 分钟 / 2000 钻石。</div>
                     </div>
                     <div class="mb-3">
                         <label>钻石奖励</label>
                         <input type="number" name="reward_diamonds" id="editTaskRewardDiamonds" class="form-control" value="0">
                     </div>
-                    <div class="row g-2">
+                    <div class="row g-2 task-card-rewards">
                         <div class="col-md-4">
                             <label>通话卡</label>
                             <input type="number" name="call_card_num" id="editTaskCallCardNum" class="form-control" value="0">
@@ -339,18 +377,45 @@ async function uploadFile(url, fileInput, previewId, urlInputId) {
 $("#addTaskIconFile").change(function(){ uploadFile('/admin/api/upload_task_icon', this, "#addTaskIconPreview", "#addTaskIcon"); });
 $("#editTaskIconFile").change(function(){ uploadFile('/admin/api/upload_task_icon', this, "#editTaskIconPreview", "#editTaskIcon"); });
 
+function syncTaskFields(form) {
+    const online = form.find('[name=type]').val().trim() === 'online_duration';
+    const host = form.find('[name=audience]').val() === 'host';
+    if (online) form.find('[name=category]').val('1');
+    form.find('[name=category]').prop('disabled', online);
+    form.find('.task-goal-label').text(online ? '在线时长（分钟）' : '天数/次数');
+    form.find('[name=num]').attr({min: online ? 1 : null, max: online ? 1440 : null});
+    form.find('.online-task-hint').toggleClass('d-none', !online);
+    form.find('.host-reward-hint').toggleClass('d-none', !host);
+    form.find('.task-card-rewards').toggleClass('d-none', host);
+}
+
+$('#addTaskForm, #editTaskForm').on('input change', '[name=type], [name=audience]', function() {
+    syncTaskFields($(this.form));
+});
+
+function validateTaskForm(v) {
+    if (!v.name.trim()) { showToast('请填写任务名称', 'warning'); return false; }
+    if (v.type === 'online_duration' && (!Number.isInteger(v.num) || v.num < 1 || v.num > 1440)) {
+        showToast('在线时长必须为 1–1440 分钟的整数', 'warning');
+        return false;
+    }
+    return true;
+}
+
 function getTaskFormValues(form) {
+    const audience = form.find('[name=audience]').val();
     return {
         name: form.find('[name=name]').val(),
         desc: form.find('[name=desc]').val(),
         icon: form.find('[name=icon]').val(),
-        num: parseInt(form.find('[name=num]').val()) || 0,
+        num: Number(form.find('[name=num]').val()) || 0,
         category: parseInt(form.find('[name=category]').val()) || 0,
-        type: form.find('[name=type]').val(),
+        type: form.find('[name=type]').val().trim(),
+        audience,
         reward_diamonds: parseInt(form.find('[name=reward_diamonds]').val()) || 0,
-        call_card_num: parseInt(form.find('[name=call_card_num]').val()) || 0,
-        match_card_num: parseInt(form.find('[name=match_card_num]').val()) || 0,
-        chat_card_num: parseInt(form.find('[name=chat_card_num]').val()) || 0,
+        call_card_num: audience === 'host' ? 0 : parseInt(form.find('[name=call_card_num]').val()) || 0,
+        match_card_num: audience === 'host' ? 0 : parseInt(form.find('[name=match_card_num]').val()) || 0,
+        chat_card_num: audience === 'host' ? 0 : parseInt(form.find('[name=chat_card_num]').val()) || 0,
         sort: parseInt(form.find('[name=sort]').val()) || 0,
         status: parseInt(form.find('[name=status]').val()) || 0
     };
@@ -365,6 +430,7 @@ $(".edit-task-btn").click(function(){
     $("#editTaskNum").val(btn.attr("data-num"));
     $("#editTaskCategory").val(btn.attr("data-category"));
     $("#editTaskType").val(btn.attr("data-type"));
+    $("#editTaskForm [name=audience]").val(btn.attr("data-audience"));
     $("#editTaskRewardDiamonds").val(btn.attr("data-reward-diamonds"));
     $("#editTaskCallCardNum").val(btn.attr("data-call-card-num"));
     $("#editTaskMatchCardNum").val(btn.attr("data-match-card-num"));
@@ -376,16 +442,18 @@ $(".edit-task-btn").click(function(){
     } else {
         $("#editTaskIconPreview").html('');
     }
+    syncTaskFields($("#editTaskForm"));
     new bootstrap.Modal("#editTaskModal").show();
 })
 
 $("#submitAddTask").click(function(){
     const form = $("#addTaskForm");
     const v = getTaskFormValues(form);
-    if (!v.name) { showToast("请填写任务名称", "warning"); return; }
+    if (!validateTaskForm(v)) return;
     apiRequest("/admin/api/add_task", "POST", v, {
         onSuccess: function(){
             form[0].reset();
+            syncTaskFields(form);
             $("#addTaskIcon").val('');
             $("#addTaskIconPreview").html('');
             bootstrap.Modal.getInstance(document.getElementById('addTaskModal'))?.hide();
@@ -398,7 +466,7 @@ $("#submitEditTask").click(function(){
     const form = $("#editTaskForm");
     const v = getTaskFormValues(form);
     v.id = parseInt(form.find("[name=id]").val());
-    if (!v.name) { showToast("请填写任务名称", "warning"); return; }
+    if (!validateTaskForm(v)) return;
     apiRequest("/admin/api/update_task", "PUT", v, {
         onSuccess: function(){ bootstrap.Modal.getInstance(document.getElementById('editTaskModal'))?.hide(); setTimeout(function(){ location.reload(); }, 800); }
     });

@@ -1,6 +1,11 @@
 from sqlalchemy import Column, Integer, String
 from database import Base
 
+AUDIENCE_USER = "user"
+AUDIENCE_HOST = "host"
+TYPE_ONLINE_DURATION = "online_duration"
+
+
 class Task(Base):
     __tablename__ = "app_tasks"
     id = Column(Integer, primary_key=True)
@@ -10,6 +15,7 @@ class Task(Base):
     num = Column(Integer, default=0)
     category = Column(Integer, default=0)
     type = Column(String(50), default="")
+    audience = Column(String(8), nullable=False, server_default=AUDIENCE_USER)
     reward_diamonds = Column(Integer, default=0)
     call_card_num = Column(Integer, default=0)
     match_card_num = Column(Integer, default=0)
@@ -25,6 +31,7 @@ class Task(Base):
             "icon": self.icon,
             "num": self.num,
             "type": self.type,
+            "audience": self.audience,
             "reward_diamonds": self.reward_diamonds,
             "call_card_num": self.call_card_num,
             "match_card_num": self.match_card_num,

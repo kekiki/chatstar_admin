@@ -210,7 +210,7 @@
                             <div class="small text-body-secondary">申请账号</div>
                             <div class="fw-semibold">{{ r.user_id }} · {{ r.nickname or '—' }}</div>
                             {% if r.host_user_id %}
-                            <div class="small text-primary-emphasis mt-2">独立主播号</div>
+                            <div class="small text-primary-emphasis mt-2">历史独立主播号</div>
                             <div class="fw-semibold">{{ r.host_user_id }} · {{ r.host_nickname or '—' }}</div>
                             {% endif %}
                         </td>
@@ -371,7 +371,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% set earning_kinds = {'call': ('通话', 'primary'), 'gift': ('礼物', 'success'), 'refund': ('退款冲正', 'warning')} %}
+                    {% set earning_kinds = {'call': ('通话', 'primary'), 'gift': ('礼物', 'success'), 'task': ('任务奖励', 'info'), 'refund': ('退款冲正', 'warning')} %}
                     {% for r in records %}
                     <tr>
                         <td>

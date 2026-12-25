@@ -113,6 +113,25 @@ def _upgrade_host_card_income(sync_conn):
         ))
 
 
+def _upgrade_task_audience(sync_conn):
+    from sqlalchemy import inspect, text
+
+    if 'audience' not in {column['name'] for column in inspect(sync_conn).get_columns('app_tasks')}:
+        guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+        sync_conn.execute(text(f"ALTER TABLE app_tasks ADD COLUMN{guard} audience VARCHAR(8) NOT NULL DEFAULT 'user'"))
+
+
+def _upgrade_host_task_timezone(sync_conn):
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(sync_conn)
+    guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+    columns = {column['name'] for column in inspector.get_columns('app_users')}
+    for name, definition in (('host_task_timezone', 'VARCHAR(64)'), ('host_task_timezone_set_at_ms', 'BIGINT')):
+        if name not in columns:
+            sync_conn.execute(text(f'ALTER TABLE app_users ADD COLUMN{guard} {name} {definition}'))
+
+
 async def init_db_tables():
     global _tables_initialized
     if _tables_initialized:
@@ -120,6 +139,8 @@ async def init_db_tables():
     import models
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_upgrade_task_audience)
+        await conn.run_sync(_upgrade_host_task_timezone)
         await conn.run_sync(_upgrade_package_payment_channels)
         await conn.run_sync(_upgrade_product_channel_rewards)
         await conn.run_sync(_upgrade_media_playback)

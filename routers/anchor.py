@@ -20,6 +20,7 @@ from image_utils import compress_image
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
 
+
 def datetime_format(timestamp):
     if not timestamp:
         return ""
@@ -36,16 +37,21 @@ async def _page_earnings(db: AsyncSession, anchors: list[models.AppUser]):
     if not anchors:
         return {}, {}
 
-    diamond_rows = await db.execute(
-        select(Transaction.user_id, func.sum(Transaction.amount))
-        .where(
-            Transaction.user_id.in_([anchor.user_id for anchor in anchors]),
-            Transaction.asset_type == ASSET_DIAMOND,
-            Transaction.transaction_type.in_((TRANSACTION_CALL, TRANSACTION_MATCH, TRANSACTION_CHAT, TRANSACTION_GIFT)),
-            Transaction.amount > 0,
+    # Only AI anchors use the legacy diamond wallet for interaction income.
+    diamond_totals = {}
+    ai_ids = [anchor.user_id for anchor in anchors if not anchor.is_real]
+    if ai_ids:
+        diamond_rows = await db.execute(
+            select(Transaction.user_id, func.sum(Transaction.amount))
+            .where(
+                Transaction.user_id.in_(ai_ids),
+                Transaction.asset_type == ASSET_DIAMOND,
+                Transaction.transaction_type.in_((TRANSACTION_CALL, TRANSACTION_MATCH, TRANSACTION_CHAT, TRANSACTION_GIFT)),
+                Transaction.amount > 0,
+            )
+            .group_by(Transaction.user_id)
         )
-        .group_by(Transaction.user_id)
-    )
+        diamond_totals = dict(diamond_rows.all())
 
     usd_totals = {}
     real_ids = [anchor.id for anchor in anchors if anchor.is_real]
@@ -58,7 +64,7 @@ async def _page_earnings(db: AsyncSession, anchors: list[models.AppUser]):
         ''').bindparams(bindparam('account_ids', expanding=True)), {'account_ids': real_ids})
         usd_totals = {account_id: Decimal(micros).scaleb(-6) for account_id, micros in usd_rows}
 
-    return dict(diamond_rows.all()), usd_totals
+    return diamond_totals, usd_totals
 
 
 @router.get("/admin/anchor", response_class=HTMLResponse)
@@ -107,6 +113,7 @@ async def anchor_list(
         "keyword": keyword,
         "anchor_type": anchor_type,
     })
+
 
 @router.post("/admin/api/upload_avatar")
 async def upload_avatar(

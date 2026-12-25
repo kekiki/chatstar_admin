@@ -19,18 +19,38 @@
       </div></div>
       <div class="card mt-3"><div class="card-body">
         <h5>绑定主播</h5>
-        <form method="post" action="{{ url }}/members">
+        <form id="guild-member-form" method="post" action="{{ url }}/members">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <select class="form-select mb-2" name="guild_id" required>{% for g in guilds %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>
-          <input class="form-control mb-2" name="user_id" type="number" min="1" placeholder="主播 user_id" required>
-          <select class="form-select mb-2" name="mode"><option value="guild_collect">公会统收</option><option value="platform_split">平台分账</option></select>
-          <input class="form-control mb-2" name="host_share_percent" placeholder="主播分账比例（平台分账时）">
-          <input class="form-control mb-2" name="host_paypal" type="email" placeholder="主播 PayPal（平台分账时）">
-          <input class="form-control mb-2" name="contract_reference" placeholder="合同/签署凭证编号" required>
-          <input class="form-control mb-2" name="country" placeholder="新主播国家（新入驻时）">
-          <input class="form-control mb-2" name="languages" placeholder="新主播语言（新入驻时）">
-          <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="host_paypal_verified" value="true"> 已核验主播 PayPal</label>
-          <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="verified" value="true" required> 已核验主播身份、合同和同意</label>
+          <label class="form-label" for="member-guild">公会</label>
+          <select id="member-guild" class="form-select mb-2" name="guild_id" required>{% for g in guilds %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}</select>
+          <label class="form-label" for="member-onboarding">入驻方式</label>
+          <select class="form-select mb-2" id="member-onboarding" name="onboarding">
+            <option value="existing">绑定现有主播</option>
+            <option value="new">将普通用户转为主播</option>
+          </select>
+          <label class="form-label" for="member-user-id" id="member-user-id-label">主播 user_id</label>
+          <input class="form-control" id="member-user-id" name="user_id" type="number" min="1" required aria-describedby="member-user-id-help">
+          <div class="form-text mb-2" id="member-user-id-help">已开通美元结算的真人主播可直接绑定，无需重新填写资料。</div>
+          <fieldset id="member-new-fields" hidden disabled>
+            <label class="form-label" for="member-country">工作所在国家或地区</label>
+            <input class="form-control mb-2" id="member-country" name="country" maxlength="80" required>
+            <label class="form-label" for="member-languages">主播会使用的语言</label>
+            <input class="form-control mb-2" id="member-languages" name="languages" maxlength="120" required>
+          </fieldset>
+          <label class="form-label" for="member-mode">结算模式</label>
+          <select class="form-select mb-2" id="member-mode" name="mode"><option value="guild_collect">公会统收</option><option value="platform_split">平台分账</option></select>
+          <fieldset class="mb-2" id="member-split-fields" hidden disabled>
+            <label class="form-label" for="member-share">主播分账比例（%）</label>
+            <input class="form-control mb-2" id="member-share" name="host_share_percent" inputmode="decimal" maxlength="6" required>
+            <label class="form-label" for="member-paypal">主播 PayPal</label>
+            <input class="form-control mb-2" id="member-paypal" name="host_paypal" type="email" maxlength="254" required>
+            <label class="form-check"><input class="form-check-input" type="checkbox" name="host_paypal_verified" value="true" required> 已核验主播 PayPal</label>
+          </fieldset>
+          <label class="form-label" for="member-contract">已签合同或签署凭证编号</label>
+          <input class="form-control" id="member-contract" name="contract_reference" maxlength="128" required aria-describedby="member-contract-help">
+          <div class="form-text mb-2" id="member-contract-help">本后台不生成合同，也不提供签署或上传。请填写线下已签合同的编号，或电子签平台的签署单号。已签但无编号，可先归档签署凭证，再填写能查到该凭证的内部归档号。尚未签署请先签署，不要填占位编号。</div>
+          <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="verified" value="true" required> 已核验主播身份、成年资格、已签合同及主播同意</label>
+          <noscript><div class="alert alert-warning py-2">请启用 JavaScript，以便显示当前入驻方式及结算模式所需的字段。</div></noscript>
           <button class="btn btn-primary">绑定/切换合同</button>
         </form>
       </div></div>
@@ -40,15 +60,16 @@
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input class="form-control mb-2" name="user_id" type="number" min="1" placeholder="主播 user_id" required>
           <input class="form-control mb-2" name="paypal_email" type="email" placeholder="个人 PayPal" required>
-          <input class="form-control mb-2" name="contract_reference" placeholder="个人协议/签署凭证编号" required>
+          <input class="form-control" name="contract_reference" placeholder="已签个人协议或签署凭证编号" maxlength="128" required aria-describedby="personal-contract-help">
+          <div class="form-text mb-2" id="personal-contract-help">填写已签个人协议的编号、电子签单号或可追溯的归档号。本后台不提供签署。</div>
           <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="verified" value="true" required> 已核验个人协议、主播身份和 PayPal</label>
           <button class="btn btn-outline-primary">恢复个人结算</button>
         </form>
       </div></div>
     </div>
     <div class="col-lg-8">
-      <div class="card"><div class="card-body"><h5>生效合同</h5><div class="table-responsive"><table class="table table-sm"><thead><tr><th>公会</th><th>主播</th><th>模式</th><th>开始时间</th><th></th></tr></thead><tbody>
-      {% for m in members %}<tr><td>{{ m.guild_name }}</td><td>{{ m.nickname }}<br><small>{{ m.host_user_id }}</small></td><td>{{ '公会统收' if m.mode == 'guild_collect' else '平台分账（' ~ (m.host_bps / 100) ~ '% 给主播）' }}</td><td>{{ m.started_at }}</td><td>{% if not m.ended_at %}<form method="post" action="{{ url }}/members/{{ m.id }}/end"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirmed" value="true"><button class="btn btn-sm btn-outline-danger">结束合同</button></form>{% else %}已结束{% endif %}</td></tr>{% else %}<tr><td colspan="5">暂无合同</td></tr>{% endfor %}
+      <div class="card"><div class="card-body"><h5>生效合同</h5><div class="table-responsive"><table class="table table-sm"><thead><tr><th>公会</th><th>主播</th><th>模式</th><th>签署凭证</th><th>开始时间</th><th></th></tr></thead><tbody>
+      {% for m in members %}<tr><td>{{ m.guild_name }}</td><td>{{ m.nickname }}<br><small>{{ m.host_user_id }}</small></td><td>{{ '公会统收' if m.mode == 'guild_collect' else '平台分账（' ~ (m.host_bps / 100) ~ '% 给主播）' }}</td><td>{{ m.contract_reference }}</td><td>{{ m.started_at }}</td><td>{% if not m.ended_at %}<form method="post" action="{{ url }}/members/{{ m.id }}/end"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirmed" value="true"><button class="btn btn-sm btn-outline-danger">结束合同</button></form>{% else %}已结束{% endif %}</td></tr>{% else %}<tr><td colspan="6">暂无合同</td></tr>{% endfor %}
       </tbody></table></div></div></div>
       <div class="card mt-3"><div class="card-body"><h5>公会/分账账单</h5><div class="table-responsive"><table class="table table-sm"><thead><tr><th>收款方</th><th>月份</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody>
       {% for b in bills %}<tr><td>{{ b.guild_name or ('主播 ' ~ b.host_uid) }}</td><td>{{ b.month }}</td><td>${{ '%.2f'|format(b.gross_cents / 100) }}</td><td>{{ b.status }}</td><td><a href="{{ url }}/statements/{{ b.id }}.csv">明细</a>
@@ -56,6 +77,30 @@
       </tbody></table></div></div></div>
     </div>
   </div>
+  <script>
+    (() => {
+      const form = document.getElementById('guild-member-form');
+      const { onboarding, mode } = form.elements;
+      const newFields = document.getElementById('member-new-fields');
+      const splitFields = document.getElementById('member-split-fields');
+      const userIdLabel = document.getElementById('member-user-id-label');
+      const userIdHelp = document.getElementById('member-user-id-help');
+
+      function syncFields() {
+        const isNew = onboarding.value === 'new';
+        const isSplit = mode.value === 'platform_split';
+        newFields.hidden = newFields.disabled = !isNew;
+        splitFields.hidden = splitFields.disabled = !isSplit;
+        userIdLabel.textContent = isNew ? '普通用户 user_id' : '主播 user_id';
+        userIdHelp.textContent = isNew
+          ? '填写现有普通用户的 ID；开通后原账号变为主播，用户 ID 不变。'
+          : '已开通美元结算的真人主播可直接绑定，无需重新填写资料。';
+      }
+      form.addEventListener('change', syncFields);
+      window.addEventListener('pageshow', syncFields);
+      syncFields();
+    })();
+  </script>
   {% endif %}
 </div>
 {% endblock %}

@@ -34,8 +34,9 @@
                     <th>头像</th>
                     <th class="ellipsis-cell">昵称</th>
                     <th>主播类型</th>
+                    <th class="text-nowrap">任务时区</th>
                     <th class="text-nowrap" title="加载页面时获取的 App 在线状态；AI 主播显示模拟状态">在线状态</th>
-                    <th class="text-end" title="通话、匹配、聊天和礼物的历史钻石入账之和，不扣除退款，不等于当前余额">累计钻石入账</th>
+                    <th class="text-end" title="仅统计 AI 主播通话、匹配、聊天和礼物的历史钻石入账，不扣除退款；真人主播只看美元分成">累计钻石入账</th>
                     <th class="text-end" title="已确认的美元分成，含退款冲正，不扣除出账金额">累计分成 (USD)</th>
                     <th class="small-cell">年龄</th>
                     <th class="ellipsis-cell">国家</th>
@@ -68,8 +69,15 @@
                         <span class="badge text-bg-secondary">AI 主播</span>
                         {% endif %}
                     </td>
+                    <td class="text-nowrap">
+                        {% if item.is_real and item.host_task_timezone and item.host_task_timezone_set_at_ms is not none %}
+                        <code>{{ item.host_task_timezone }}</code>
+                        {% elif item.is_real %}
+                        <span class="text-muted" title="按主播资料国家自动设置；若一直未设置，请检查资料国家">待自动设置</span>
+                        {% else %}—{% endif %}
+                    </td>
                     <td class="text-nowrap">{{ online_status_badge(online_statuses.get(item.user_id)) }}</td>
-                    <td class="text-end diamond-earnings">{{ '{:,}'.format(diamond_earnings.get(item.user_id, 0)) }}</td>
+                    <td class="text-end diamond-earnings">{% if item.is_real %}—{% else %}{{ '{:,}'.format(diamond_earnings.get(item.user_id, 0)) }}{% endif %}</td>
                     <td class="text-end usd-earnings">{% if item.id in usd_earnings %}{{ '{:,.6f}'.format(usd_earnings[item.id]) }}{% else %}—{% endif %}</td>
                     <td class="small-cell">{{ item.age or '-' }}</td>
                     <td class="ellipsis-cell" title="{{ item.country or '-' }}">{{ item.country or '-' }}</td>
@@ -112,7 +120,7 @@
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="17" class="text-center text-muted py-3">暂无符合条件的主播</td></tr>
+                <tr><td colspan="18" class="text-center text-muted py-3">暂无符合条件的主播</td></tr>
                 {% endfor %}
             </tbody>
         </table>

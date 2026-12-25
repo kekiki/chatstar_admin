@@ -4,7 +4,6 @@ from decimal import Decimal
 import hashlib
 import hmac
 import re
-from secrets import randbelow
 from typing import Annotated, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -277,28 +276,15 @@ async def configure_shares(request: Request, admin: Admin, db: DB, csrf: str = F
     return redirect('applications')
 
 
-async def new_host_identity(db, account_id, app):
-    # review() holds the settlement config lock, serializing allocations in the
-    # nine-digit range. Legacy app_users tables lack a unique user_id constraint.
-    # Snapshot only profile fields, never credentials, wallet, or social history.
-    for _ in range(12):
-        uid = 100_000_000 + randbelow(900_000_000)
-        created = await row(db, '''INSERT INTO app_users (user_id, package_name, nickname, avatar, country, created_time,
-            birthday, age, gender, language_name, language_code, is_anchor, is_real, is_review,
-            balance, total, call_card_num, match_card_num, chat_card_num, follow_count, fans_count, like_count,
-            call_price, is_reward_received)
-            SELECT :uid, package_name, CASE WHEN NULLIF(TRIM(nickname), '') IS NULL THEN :fallback ELSE nickname END,
-            avatar, :country, :created, birthday, age, gender, language_name,
-            language_code, TRUE, TRUE, FALSE, 0, 0, 0, 0, 0, 0, 0, 0, 3600, TRUE
-            FROM app_users WHERE id = :id
-                AND NOT EXISTS (SELECT 1 FROM app_users WHERE user_id = :uid)
-                AND NOT EXISTS (SELECT 1 FROM host_applications WHERE host_user_id = :uid)
-            RETURNING id''',
-                            uid=uid, fallback=f'Host {uid}', country=app['country'][:64],
-                            created=int(datetime.now(timezone.utc).timestamp()), id=account_id)
-        if created:
-            return created['id'], uid
-    raise HTTPException(503, '暂时无法分配主播号，请重试')
+async def activate_host_account(db, account_id, user_id):
+    # The caller holds the app_users row lock. RTC reservation takes the same
+    # lock; do not change the role of an account in a pending or live call.
+    if await row(db, '''SELECT session_id FROM realtime_call_billing
+        WHERE finished = FALSE AND (caller_id = :uid OR callee_id = :uid) LIMIT 1''', uid=user_id):
+        raise HTTPException(409, '用户有未结束的通话，请在通话结束后再开通')
+    await db.execute(text('''UPDATE app_users SET is_anchor = TRUE, is_real = TRUE,
+        call_price = CASE WHEN call_price BETWEEN 1000 AND 100000 THEN call_price ELSE 3600 END
+        WHERE id = :id AND user_id = :uid'''), {'id': account_id, 'uid': user_id})
 
 
 def notify_applicant(db, user_id, content):
@@ -328,7 +314,7 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
     transitions = {'approve': ('pending', 'approved'), 'reject': ('pending', 'rejected'),
                    'activate': ('approved', 'active'), 'pause': ('active', 'paused'), 'resume': ('paused', 'active')}
     before, after = transitions[action]
-    if action in ('approve', 'activate') and app['status'] == 'active' and app['host_account_id']:
+    if action in ('approve', 'activate') and app['status'] == 'active' and (user['is_anchor'] or app['host_account_id']):
         return redirect('applications')  # Idempotent after successful provisioning.
     if app['status'] != before:
         raise HTTPException(409, '申请状态已变化，请刷新后重试')
@@ -375,15 +361,12 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
         if provisioning:
             if app['host_account_id'] is not None:
                 raise HTTPException(409, '该申请已绑定主播号')
-            host_id, host_uid = await new_host_identity(db, account_id, app)
-            await db.execute(text('''UPDATE host_applications SET host_account_id = :host_id,
-                host_user_id = :host_uid WHERE account_id = :id'''),
-                {'id': account_id, 'host_id': host_id, 'host_uid': host_uid})
+            await activate_host_account(db, account_id, app['user_id'])
             notify_applicant(db, app['user_id'], (
-                '你的主播申请已通过，主播号已开通。可在「我的」切换主播身份，或打开「成为主播」查看结果。'
+                '你的主播申请已通过，原账号已变更为主播，用户 ID 不变。可在「我的」查看主播收益。'
                 if is_chinese else
-                'Your host application was approved and your host profile is active. '
-                'Go to Me to switch profiles or open Become a Host to view the result.'
+                'Your host application was approved. Your account is now a host with the same user ID. '
+                'You can view your host income in Me.'
             ))
         elif app['host_account_id'] is None:
             await db.execute(text('UPDATE app_users SET is_anchor = TRUE, is_real = TRUE WHERE id = :id'),

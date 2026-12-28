@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h3 mb-3">发现页运营位</h1>
+<form method="get" class="d-flex align-items-center gap-2 mb-3">
+    <label for="package_name">应用</label>
+    <select id="package_name" name="package_name" class="form-select w-auto" required>
+        {% for app in apps %}
+        <option value="{{ app.package_name }}" {% if app.package_name == selected %}selected{% endif %}>{{ app.app_name }}（{{ app.package_name }}）</option>
+        {% endfor %}
+    </select>
+    <button class="btn btn-outline-secondary" type="submit">查看</button>
+</form>
+{% if selected %}
+<form method="post" action="/admin/discovery_operations" class="card card-body">
+    <input type="hidden" name="package_name" value="{{ selected }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="booking_enabled" value="1" {% if settings.booking_enabled %}checked{% endif %}>允许显示预约卡</label>
+    <p class="form-text mt-0">预约服务开放且有真实可预约班次才显示。即使勾选，也不能在没有班次时投放。</p>
+    <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="recruitment_enabled" value="1" {% if settings.recruitment_enabled %}checked{% endif %}>显示主播与公会合作卡</label>
+    <p class="form-text mt-0">合作卡至少需要一个已启用的官方联系方式；清空并取消勾选即可删除渠道。数字越小越靠前。</p>
+    {% for kind in contact_order %}
+    {% set label, pattern, placeholder = channels[kind] %}
+    {% set contact = contacts.get(kind, {}) %}
+    <div class="row g-2 mb-3 align-items-end">
+        <div class="col-md-6">
+            <label class="form-label" for="{{ kind }}_value">{{ label }}</label>
+            <input id="{{ kind }}_value" name="{{ kind }}_value" class="form-control" maxlength="254" value="{{ contact.get('value', '') }}" placeholder="{{ placeholder }}">
+        </div>
+        <div class="col-md-3">
+            <label class="form-label" for="{{ kind }}_order">展示顺序</label>
+            <input id="{{ kind }}_order" name="{{ kind }}_order" class="form-control" type="number" min="1" max="3" value="{{ loop.index }}" required>
+        </div>
+        <label class="form-check col-md-3 pb-2"><input class="form-check-input" type="checkbox" name="{{ kind }}_enabled" value="1" {% if contact.get('enabled') %}checked{% endif %}>启用 {{ label }}</label>
+    </div>
+    {% endfor %}
+    <div><button class="btn btn-primary" type="submit">保存运营位配置</button></div>
+</form>
+{% else %}
+<p>尚未添加应用。</p>
+{% endif %}
+{% endblock %}

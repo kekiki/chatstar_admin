@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h3 mb-3">主播预约排班</h1>
+<p><a href="/admin/discovery_operations?package_name={{ selected | urlencode }}">返回发现页运营位</a></p>
+<p>运营代录和主播在 App 内发布的时段共用同一份排班。当前仅供预约预览，不接单、不扣钻。</p>
+<form method="get" action="/admin/booking_schedule" class="row g-2 align-items-end mb-3">
+    <div class="col-auto">
+        <label class="form-label" for="package">应用</label>
+        <select class="form-select" id="package" name="package" required>
+            {% for app in apps %}<option value="{{ app.package_name }}" {% if app.package_name == selected %}selected{% endif %}>{{ app.app_name }}（{{ app.package_name }}）</option>{% endfor %}
+        </select>
+    </div>
+    <div class="col-auto"><label class="form-label" for="user_id">主播 ID</label>
+        <input class="form-control" id="user_id" name="user_id" type="number" min="1" max="2147483647" required value="{{ user_id or '' }}"></div>
+    <div class="col-auto"><button class="btn btn-outline-secondary" type="submit">查看排班</button></div>
+</form>
+{% if error %}<div class="alert alert-warning" role="alert">{{ error }}</div>{% endif %}
+{% if schedule is not none %}
+<h2 class="h5">{{ schedule.host_name }} · {{ schedule.call_price or '未设置' }}{% if schedule.call_price %} 钻／分钟{% endif %}</h2>
+<div class="table-responsive"><table class="table">
+    <thead><tr><th>开始时间（UTC）</th><th>时长</th><th>来源</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>{% for slot in schedule.slots %}<tr>
+        <td>{{ slot.starts_at }}</td><td>{{ slot.minutes }} 分钟</td>
+        <td>{{ '主播发布' if slot.source == 'host' else '后台录入' }}</td>
+        <td>{{ '开放' if slot.status == 'open' else '已预约' }}</td>
+        <td>{% if slot.status == 'open' %}
+            <form method="post" action="/admin/booking_schedule/{{ slot.id }}/close">
+                <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                <input type="hidden" name="package" value="{{ selected }}">
+                <input type="hidden" name="user_id" value="{{ user_id }}">
+                <button class="btn btn-sm btn-outline-danger" type="submit">关闭时段</button>
+            </form>
+        {% endif %}</td>
+    </tr>{% else %}<tr><td colspan="5">暂无排班。</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
+{% if schedule is not none or batch %}
+<form method="post" action="/admin/booking_schedule" class="card card-body">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="package" value="{{ selected }}">
+    <input type="hidden" name="user_id" value="{{ user_id }}">
+    <label class="form-label" for="batch">批量代录（最多 50 个时段）</label>
+    <p class="form-text" id="batch-help">每行一个时段：“开始时间（含时区），时长（3、5 或 10 分钟）”，用英文逗号分隔。任一时段冲突则整批不保存。</p>
+    <textarea class="form-control mb-3" id="batch" name="batch" rows="5" required maxlength="4000" aria-describedby="batch-help" placeholder="YYYY-MM-DDT14:00+08:00,5">{{ batch }}</textarea>
+    <div><button class="btn btn-primary" type="submit">保存时段</button></div>
+</form>
+{% endif %}
+{% endblock %}

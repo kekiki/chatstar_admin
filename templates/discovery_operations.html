@@ -11,6 +11,7 @@
     <button class="btn btn-outline-secondary" type="submit">查看</button>
 </form>
 {% if selected %}
+<p><a href="/admin/booking_schedule?package={{ selected | urlencode }}">管理主播预约排班</a></p>
 <form method="post" action="/admin/discovery_operations" class="card card-body">
     <input type="hidden" name="package_name" value="{{ selected }}">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">

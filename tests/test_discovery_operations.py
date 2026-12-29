@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -19,6 +20,8 @@ with patch.dict(os.environ, {
     from models import AppConfig, AppList
 
 PAGE = '/admin/discovery_operations'
+SCHEDULE = '/admin/booking_schedule'
+SLOT = '3' * 32
 PACKAGE = 'com.chatstar.kekiki'
 
 
@@ -94,3 +97,48 @@ class DiscoveryOperationsAdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(rows[0].value), {'booking_enabled': False, 'recruitment_enabled': False, 'contacts': []})
         other = await self.client.get(PAGE, params={'package_name': 'test.other'})
         self.assertNotIn('nilingqi623@gmail.com', other.text)
+
+    async def test_schedule_requires_login_and_protects_writes(self):
+        self.assertEqual((await self.client.get(SCHEDULE)).status_code, 302)
+        form = await self.form()
+        with patch('routers.booking_schedule.schedule_request') as call:
+            request = {'package': PACKAGE, 'user_id': 51, 'batch': '2027-01-02T13:30+08:00,5'}
+            result = await self.client.post(SCHEDULE, data={**request, 'csrf_token': 'bad'})
+            self.assertEqual(result.status_code, 403)
+            result = await self.client.post(SCHEDULE, data={**request, 'package': 'unknown', 'csrf_token': form['csrf_token']})
+            self.assertEqual(result.status_code, 404)
+            result = await self.client.post(SCHEDULE, data={**request, 'batch': '2027-01-02T13:30,5',
+                                                        'csrf_token': form['csrf_token']})
+            self.assertEqual(result.status_code, 422)
+            call.assert_not_called()
+
+    async def test_schedule_lists_sources_and_sends_batch_and_close_to_api(self):
+        await self.form()
+        payload = {'host_name': 'Luna', 'call_price': 3600, 'slots': [
+            {'id': SLOT, 'source': 'host', 'status': 'open', 'starts_at': '2027-01-02T13:30+00:00', 'minutes': 5},
+            {'id': '4' * 32, 'source': 'admin', 'status': 'reserved', 'starts_at': '2027-01-02T14:30+00:00', 'minutes': 10},
+        ]}
+        with patch('routers.booking_schedule.schedule_request', return_value=payload) as call:
+            result = await self.client.get(SCHEDULE, params={'package': PACKAGE, 'user_id': 51})
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertIn('Luna', result.text)
+            self.assertIn('主播发布', result.text)
+            self.assertIn('后台录入', result.text)
+            self.assertNotIn(f"/{'4' * 32}/close", result.text)
+            csrf = re.search(r'name="csrf_token" value="([a-f0-9]+)"', result.text).group(1)
+            form = {'package': PACKAGE, 'user_id': 51, 'csrf_token': csrf}
+            batch = '2027-01-02T13:30+08:00,5\n2027-01-02T13:35+08:00,10'
+            result = await self.client.post(SCHEDULE, data={**form, 'batch': batch})
+            self.assertEqual(result.status_code, 303, result.text)
+            call.assert_awaited_with('POST', PACKAGE, 51, payload={'slots': [
+                {'starts_at': '2027-01-02T13:30+08:00', 'minutes': 5},
+                {'starts_at': '2027-01-02T13:35+08:00', 'minutes': 10},
+            ]})
+            result = await self.client.post(f'{SCHEDULE}/{SLOT}/close', data=form)
+            self.assertEqual(result.status_code, 303, result.text)
+            call.assert_awaited_with('DELETE', PACKAGE, 51, slot_id=SLOT)
+            call.side_effect = HTTPException(409, '时段冲突')
+            result = await self.client.post(SCHEDULE, data={**form, 'batch': batch})
+            self.assertEqual(result.status_code, 409)
+            self.assertIn('时段冲突', result.text)
+            self.assertIn(batch, result.text)

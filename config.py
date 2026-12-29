@@ -63,3 +63,7 @@ MEDIA_PLAYBACK_BASE_URL = os.getenv('MEDIA_PLAYBACK_BASE_URL', '').strip() or R2
 MEDIA_LEGACY_BASE_URLS = tuple(
     value.strip() for value in os.getenv('MEDIA_LEGACY_BASE_URLS', '').split(',') if value.strip()
 )
+
+# Only configure these for an operator environment that targets the schedule preview API.
+BOOKING_SCHEDULE_API_BASE_URL = os.getenv('BOOKING_SCHEDULE_API_BASE_URL', '').strip().rstrip('/')
+BOOKING_SCHEDULE_ADMIN_TOKEN = os.getenv('BOOKING_SCHEDULE_ADMIN_TOKEN', '')

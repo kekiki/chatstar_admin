@@ -14,6 +14,7 @@ from routers.host_guild import router as host_guild_router
 from routers.payment_channels import router as payment_channels_router
 from routers.new_user_rewards import router as new_user_rewards_router
 from routers.discovery_operations import router as discovery_operations_router
+from routers.booking_schedule import router as booking_schedule_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -57,7 +58,7 @@ for route_group in (
     dashboard_router, user_router, user_report_router, anchor_router, host_settlement_router, host_guild_router,
     call_records_router, gift_records_router, order_router, app_list_router, app_review_router, product_router, gift_router, media_router,
     task_router, app_config_router, payment_channels_router, new_user_rewards_router, black_white_router,
-    discovery_operations_router,
+    discovery_operations_router, booking_schedule_router,
 ):
     app.include_router(route_group, dependencies=[Depends(require_login)])
 

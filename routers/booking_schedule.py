@@ -23,7 +23,7 @@ ERRORS = {
     'host_not_found': '未找到该应用下可排班的真人主播，请检查主播 ID。',
     'schedule_disabled': '排班预览目前未启用。',
 }
-LINE = re.compile(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))\s*,\s*(5|10)')
+LINE = re.compile(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))\s*,\s*(3|5|10)')
 
 
 def parse_batch(text):
@@ -34,7 +34,7 @@ def parse_batch(text):
     for index, line in enumerate(lines, 1):
         match = LINE.fullmatch(line)
         if not match:
-            raise HTTPException(422, f'第 {index} 个时段格式错误，须填写含时区的开始时间及 5 或 10 分钟。')
+            raise HTTPException(422, f'第 {index} 个时段格式错误，须填写含时区的开始时间及 3、5 或 10 分钟。')
         starts_at, minutes = match.groups()
         slots.append({'starts_at': starts_at, 'minutes': int(minutes)})
     return {'slots': slots}

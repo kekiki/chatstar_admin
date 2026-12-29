@@ -127,12 +127,12 @@ class DiscoveryOperationsAdminTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(f"/{'4' * 32}/close", result.text)
             csrf = re.search(r'name="csrf_token" value="([a-f0-9]+)"', result.text).group(1)
             form = {'package': PACKAGE, 'user_id': 51, 'csrf_token': csrf}
-            batch = '2027-01-02T13:30+08:00,5\n2027-01-02T13:35+08:00,10'
+            batch = '2027-01-02T13:30+08:00,3\n2027-01-02T13:35+08:00,5'
             result = await self.client.post(SCHEDULE, data={**form, 'batch': batch})
             self.assertEqual(result.status_code, 303, result.text)
             call.assert_awaited_with('POST', PACKAGE, 51, payload={'slots': [
-                {'starts_at': '2027-01-02T13:30+08:00', 'minutes': 5},
-                {'starts_at': '2027-01-02T13:35+08:00', 'minutes': 10},
+                {'starts_at': '2027-01-02T13:30+08:00', 'minutes': 3},
+                {'starts_at': '2027-01-02T13:35+08:00', 'minutes': 5},
             ]})
             result = await self.client.post(f'{SCHEDULE}/{SLOT}/close', data=form)
             self.assertEqual(result.status_code, 303, result.text)

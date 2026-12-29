@@ -40,7 +40,7 @@
     <input type="hidden" name="package" value="{{ selected }}">
     <input type="hidden" name="user_id" value="{{ user_id }}">
     <label class="form-label" for="batch">批量代录（最多 50 个时段）</label>
-    <p class="form-text" id="batch-help">每行一个时段：“开始时间（含时区），时长（5 或 10 分钟）”，用英文逗号分隔。任一时段冲突则整批不保存。</p>
+    <p class="form-text" id="batch-help">每行一个时段：“开始时间（含时区），时长（3、5 或 10 分钟）”，用英文逗号分隔。任一时段冲突则整批不保存。</p>
     <textarea class="form-control mb-3" id="batch" name="batch" rows="5" required maxlength="4000" aria-describedby="batch-help" placeholder="YYYY-MM-DDT14:00+08:00,5">{{ batch }}</textarea>
     <div><button class="btn btn-primary" type="submit">保存时段</button></div>
 </form>

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1 class="h3 mb-3">发现页运营位</h1>
+<h1 class="h3 mb-3">发现页通用 Banner</h1>
 <form method="get" class="d-flex align-items-center gap-2 mb-3">
     <label for="package_name">应用</label>
     <select id="package_name" name="package_name" class="form-select w-auto" required>
@@ -11,31 +11,152 @@
     <button class="btn btn-outline-secondary" type="submit">查看</button>
 </form>
 {% if selected %}
-<p><a href="/admin/booking_schedule?package={{ selected | urlencode }}">管理主播预约排班</a></p>
-<form method="post" action="/admin/discovery_operations" class="card card-body">
+<div class="d-flex gap-3 mb-3">
+    <a href="/admin/booking_schedule?package={{ selected | urlencode }}">管理主播预约排班</a>
+    <span class="text-muted">Banner 只负责展示和跳转，预约排班仍在这里管理</span>
+</div>
+<form method="post" action="/admin/discovery_operations" class="card card-body" id="banner-form">
     <input type="hidden" name="package_name" value="{{ selected }}">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
-    <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="booking_enabled" value="1" {% if settings.booking_enabled %}checked{% endif %}>允许显示预约卡</label>
-    <p class="form-text mt-0">预约服务开放且有真实可预约班次才显示。即使勾选，也不能在没有班次时投放。</p>
-    <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="recruitment_enabled" value="1" {% if settings.recruitment_enabled %}checked{% endif %}>显示主播与公会合作卡</label>
-    <p class="form-text mt-0">合作卡至少需要一个已启用的官方联系方式；清空并取消勾选即可删除渠道。数字越小越靠前。</p>
-    {% for kind in contact_order %}
-    {% set label, pattern, placeholder = channels[kind] %}
-    {% set contact = contacts.get(kind, {}) %}
-    <div class="row g-2 mb-3 align-items-end">
-        <div class="col-md-6">
-            <label class="form-label" for="{{ kind }}_value">{{ label }}</label>
-            <input id="{{ kind }}_value" name="{{ kind }}_value" class="form-control" maxlength="254" value="{{ contact.get('value', '') }}" placeholder="{{ placeholder }}">
+    <input type="hidden" name="banners_json" id="banners_json">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <div>
+            <h2 class="h5 mb-1">运营 Banner</h2>
+            <p class="text-muted mb-0">全宽显示；只有 1 张时不轮播，2 张及以上自动轮播。链接必须以 http:// 或 https:// 开头。</p>
         </div>
-        <div class="col-md-3">
-            <label class="form-label" for="{{ kind }}_order">展示顺序</label>
-            <input id="{{ kind }}_order" name="{{ kind }}_order" class="form-control" type="number" min="1" max="3" value="{{ loop.index }}" required>
-        </div>
-        <label class="form-check col-md-3 pb-2"><input class="form-check-input" type="checkbox" name="{{ kind }}_enabled" value="1" {% if contact.get('enabled') %}checked{% endif %}>启用 {{ label }}</label>
+        <button type="button" class="btn btn-outline-primary" id="add-banner">新增 Banner</button>
     </div>
-    {% endfor %}
-    <div><button class="btn btn-primary" type="submit">保存运营位配置</button></div>
+    <div id="banner-list"></div>
+    <div id="empty-hint" class="text-muted border rounded p-3 mb-3">暂无 Banner，保存后发现页不显示运营位。</div>
+    <button class="btn btn-primary align-self-start" type="submit">保存 Banner 配置</button>
 </form>
+
+<details class="mt-3">
+    <summary class="text-muted">旧版预约/合作配置兼容（新 Banner 配置优先）</summary>
+    <div class="card card-body mt-2 text-muted">
+        <p>旧版配置仅用于兼容已经打开的后台页面；一旦保存上方 Banner 配置，旧版卡片不会再投放。没有班次时，旧版预约卡也不会显示。</p>
+        {% for kind in contact_order %}
+        {% set label, pattern, placeholder = channels[kind] %}
+        {% set contact = contacts.get(kind, {}) %}
+        <div>{{ label }}：{{ contact.get('value', '') or '未配置' }}</div>
+        {% endfor %}
+    </div>
+</details>
+<script>
+(function () {
+    const list = document.getElementById('banner-list');
+    const emptyHint = document.getElementById('empty-hint');
+    const form = document.getElementById('banner-form');
+    const hidden = document.getElementById('banners_json');
+    let nextId = 1;
+    const initial = {{ banners | tojson }};
+
+    function esc(value) {
+        return String(value || '').replace(/[&<>'"]/g, function (char) {
+            return ({'&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;'})[char];
+        });
+    }
+
+    function updateEmpty() {
+        emptyHint.style.display = list.children.length ? 'none' : 'block';
+    }
+
+    function addBanner(data) {
+        data = data || {};
+        const id = data.id || ('banner-' + Date.now() + '-' + nextId++);
+        const item = document.createElement('div');
+        item.className = 'banner-item border rounded p-3 mb-3';
+        item.innerHTML = `
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong>Banner</strong>
+                <button type="button" class="btn btn-sm btn-outline-danger remove-banner">删除</button>
+            </div>
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label">背景图</label>
+                    <div class="input-group">
+                        <input class="form-control background-url" maxlength="8192" placeholder="上传后自动填入 http(s) 地址" value="${esc(data.background_url)}">
+                        <button type="button" class="btn btn-outline-secondary upload-image">选择图片</button>
+                    </div>
+                    <input type="file" class="d-none image-file" accept="image/*">
+                    <img class="banner-preview mt-2 rounded" style="max-width:100%;max-height:120px;display:${data.background_url ? 'block' : 'none'}" src="${esc(data.background_url)}" alt="预览">
+                </div>
+                <div class="col-md-8">
+                    <label class="form-label">标题</label>
+                    <input class="form-control banner-title" maxlength="120" required value="${esc(data.title)}">
+                    <label class="form-label mt-3">跳转链接</label>
+                    <input class="form-control link-url" maxlength="8192" required placeholder="https://..." value="${esc(data.link_url)}">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">排序</label>
+                    <input class="form-control banner-sort" type="number" value="${Number.isFinite(Number(data.sort)) ? Number(data.sort) : list.children.length}">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label">开始版本</label>
+                    <input class="form-control start-version" maxlength="32" placeholder="0" value="${esc(data.start_version || '0')}">
+                    <div class="form-text">0=全部版本，例如 1.0.2</div>
+                </div>
+                <div class="col-md-3 d-flex align-items-center pt-4">
+                    <label class="form-check"><input class="form-check-input host-visible" type="checkbox" ${data.host_visible ? 'checked' : ''}>主播端显示</label>
+                </div>
+                <div class="col-md-3 d-flex align-items-center pt-4">
+                    <label class="form-check"><input class="form-check-input banner-enabled" type="checkbox" ${data.enabled !== false ? 'checked' : ''}>启用</label>
+                </div>
+            </div>`;
+        item.dataset.id = id;
+        list.appendChild(item);
+        item.querySelector('.remove-banner').addEventListener('click', function () {
+            item.remove();
+            updateEmpty();
+        });
+        const fileInput = item.querySelector('.image-file');
+        item.querySelector('.upload-image').addEventListener('click', function () { fileInput.click(); });
+        fileInput.addEventListener('change', async function () {
+            if (!fileInput.files.length) return;
+            const button = item.querySelector('.upload-image');
+            button.disabled = true;
+            button.textContent = '上传中...';
+            const body = new FormData();
+            body.append('file', fileInput.files[0]);
+            try {
+                const response = await fetch('/admin/discovery_operations/upload_banner_image', {method: 'POST', body: body});
+                const data = await response.json();
+                if (!response.ok || data.code !== 200) throw new Error(data.msg || '上传失败');
+                item.querySelector('.background-url').value = data.url;
+                const preview = item.querySelector('.banner-preview');
+                preview.src = data.url;
+                preview.style.display = 'block';
+            } catch (error) {
+                showToast(error.message || '图片上传失败', 'error');
+            } finally {
+                button.disabled = false;
+                button.textContent = '选择图片';
+                fileInput.value = '';
+            }
+        });
+        updateEmpty();
+    }
+
+    initial.forEach(addBanner);
+    document.getElementById('add-banner').addEventListener('click', function () { addBanner(); });
+    form.addEventListener('submit', function (event) {
+        const data = Array.from(list.querySelectorAll('.banner-item')).map(function (item, index) {
+            return {
+                id: item.dataset.id,
+                sort: Number(item.querySelector('.banner-sort').value || index),
+                background_url: item.querySelector('.background-url').value.trim(),
+                title: item.querySelector('.banner-title').value.trim(),
+                link_url: item.querySelector('.link-url').value.trim(),
+                host_visible: item.querySelector('.host-visible').checked,
+                start_version: item.querySelector('.start-version').value.trim() || '0',
+                enabled: item.querySelector('.banner-enabled').checked
+            };
+        });
+        hidden.value = JSON.stringify(data);
+    });
+    updateEmpty();
+})();
+</script>
 {% else %}
 <p>尚未添加应用。</p>
 {% endif %}

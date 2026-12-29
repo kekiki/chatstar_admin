@@ -98,6 +98,34 @@ class DiscoveryOperationsAdminTest(unittest.IsolatedAsyncioTestCase):
         other = await self.client.get(PAGE, params={'package_name': 'test.other'})
         self.assertNotIn('nilingqi623@gmail.com', other.text)
 
+
+    async def test_banner_image_upload_rejects_non_images(self):
+        await self.form()
+        result = await self.client.post('/admin/discovery_operations/upload_banner_image',
+                                       files={'file': ('not-image.txt', b'hello', 'text/plain')})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()['code'], 400)
+
+    async def test_save_generic_banners_and_validate_long_http_links(self):
+        form = await self.form()
+        banners = [{
+            'id': 'recruitment', 'sort': 1,
+            'background_url': 'https://cdn.example/banner.webp',
+            'title': '主播招募与公会合作',
+            'link_url': 'https://example.test/cooperation?' + 'x=' + ('a' * 500),
+            'host_visible': False, 'start_version': '1.0.2', 'enabled': True,
+        }]
+        result = await self.client.post(PAGE, data={**form, 'banners_json': json.dumps(banners)})
+        self.assertEqual(result.status_code, 303, result.text)
+        async with self.sessions() as db:
+            row = await db.scalar(select(AppConfig))
+            self.assertEqual(json.loads(row.value), {'banners': banners})
+        page = await self.client.get(result.headers['location'])
+        self.assertIn('banner.webp', page.text)
+        invalid = [{**banners[0], 'link_url': 'javascript:alert(1)'}]
+        result = await self.client.post(PAGE, data={**form, 'banners_json': json.dumps(invalid)})
+        self.assertEqual(result.status_code, 422, result.text)
+
     async def test_schedule_requires_login_and_protects_writes(self):
         self.assertEqual((await self.client.get(SCHEDULE)).status_code, 302)
         form = await self.form()

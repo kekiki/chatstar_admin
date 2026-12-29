@@ -126,6 +126,28 @@ class DiscoveryOperationsAdminTest(unittest.IsolatedAsyncioTestCase):
         result = await self.client.post(PAGE, data={**form, 'banners_json': json.dumps(invalid)})
         self.assertEqual(result.status_code, 422, result.text)
 
+    async def test_save_native_destinations_and_keep_cooperation_contacts(self):
+        form = await self.form()
+        result = await self.client.post(PAGE, data={**form, 'email_value': 'ops@example.test',
+                                                 'email_enabled': '1', 'email_order': '1'})
+        self.assertEqual(result.status_code, 303, result.text)
+        page = await self.client.get(PAGE)
+        for route in ('/discovery/booking', '/discovery/cooperation', '/storePage', '/vipPage'):
+            self.assertIn(f'<option value="{route}">', page.text)
+            banner = {'title': 'Native', 'background_url': 'https://cdn.example/banner.webp',
+                      'link_url': route, 'start_version': '1.0.3', 'enabled': True}
+            result = await self.client.post(PAGE, data={**form, 'banners_json': json.dumps([banner])})
+            self.assertEqual(result.status_code, 303, result.text)
+        async with self.sessions() as db:
+            saved = json.loads((await db.scalar(select(AppConfig))).value)
+            self.assertEqual(saved['banners'][0]['link_url'], '/vipPage')
+            self.assertEqual(saved['contacts'][0]['value'], 'ops@example.test')
+        for invalid in ('/callGoing', '/vipPage?arg=1', '//example.test/path', 'https://[bad'):
+            result = await self.client.post(PAGE, data={**form, 'banners_json': json.dumps([
+                {**banner, 'link_url': invalid},
+            ])})
+            self.assertEqual(result.status_code, 422, result.text)
+
     async def test_schedule_requires_login_and_protects_writes(self):
         self.assertEqual((await self.client.get(SCHEDULE)).status_code, 302)
         form = await self.form()

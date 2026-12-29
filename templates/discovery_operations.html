@@ -22,10 +22,16 @@
     <div class="d-flex justify-content-between align-items-center mb-2">
         <div>
             <h2 class="h5 mb-1">运营 Banner</h2>
-            <p class="text-muted mb-0">全宽显示；只有 1 张时不轮播，2 张及以上自动轮播。链接必须以 http:// 或 https:// 开头。</p>
+            <p class="text-muted mb-0">全宽显示；只有 1 张时不轮播，2 张及以上自动轮播。支持完整的 H5 链接和 App 页面路由。</p>
         </div>
         <button type="button" class="btn btn-outline-primary" id="add-banner">新增 Banner</button>
     </div>
+    <datalist id="banner-routes">
+        {% for route, label in banner_routes.items() %}
+        <option value="{{ route }}">{{ label }}</option>
+        {% endfor %}
+    </datalist>
+    <p class="form-text">App 路由仅在支持的客户端版本中生效，请将开始版本设为该功能的上线版本。</p>
     <div id="banner-list"></div>
     <div id="empty-hint" class="text-muted border rounded p-3 mb-3">暂无 Banner，保存后发现页不显示运营位。</div>
     <button class="btn btn-primary align-self-start" type="submit">保存 Banner 配置</button>
@@ -84,8 +90,8 @@
                 <div class="col-md-8">
                     <label class="form-label">标题</label>
                     <input class="form-control banner-title" maxlength="120" required value="${esc(data.title)}">
-                    <label class="form-label mt-3">跳转链接</label>
-                    <input class="form-control link-url" maxlength="8192" required placeholder="https://..." value="${esc(data.link_url)}">
+                    <label class="form-label mt-3">跳转目标</label>
+                    <input class="form-control link-url" list="banner-routes" maxlength="8192" required placeholder="https://... 或 /discovery/booking" value="${esc(data.link_url)}">
                 </div>
                 <div class="col-md-3">
                     <label class="form-label">排序</label>

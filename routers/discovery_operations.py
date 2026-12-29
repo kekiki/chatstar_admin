@@ -25,6 +25,13 @@ MAX_BANNERS = 20
 MAX_URL_LENGTH = 8192
 MAX_TITLE_LENGTH = 120
 VERSION_PATTERN = re.compile(r'^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){0,3}$')
+# Keep in sync with the API and ChatstarBannerRoute.
+BANNER_ROUTES = {
+    '/discovery/booking': '主播预约（有可预约班次才显示）',
+    '/discovery/cooperation': '主播与公会合作',
+    '/storePage': '钻石充值（仅普通用户）',
+    '/vipPage': 'VIP（仅普通用户）',
+}
 CHANNELS = {
     'email': ('邮箱', re.compile(r'[A-Za-z0-9._+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}'), 'name@example.com'),
     'whatsapp': ('WhatsApp', re.compile(r'\+[1-9][0-9]{7,14}'), '+1234567890'),
@@ -58,11 +65,13 @@ def valid_http_url(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     value = value.strip()
-    parsed = urlsplit(value)
-    if (not value or len(value) > MAX_URL_LENGTH or any(ord(char) < 32 for char in value)
-            or parsed.scheme not in {'http', 'https'} or not parsed.netloc):
+    if len(value) > MAX_URL_LENGTH or any(char.isspace() or ord(char) < 32 for char in value):
         return None
-    return value
+    try:
+        parsed = urlsplit(value)
+        return value if parsed.scheme in {'http', 'https'} and parsed.hostname else None
+    except ValueError:
+        return None
 
 
 def valid_version(value: object) -> str | None:
@@ -81,14 +90,17 @@ def normalize_banners(raw: object) -> list[dict]:
             raise HTTPException(422, f'第 {index + 1} 个 Banner 格式不正确')
         title = entry.get('title')
         background_url = valid_http_url(entry.get('background_url'))
-        link_url = valid_http_url(entry.get('link_url'))
+        link_url = entry.get('link_url')
+        link_url = link_url.strip() if isinstance(link_url, str) else ''
+        if link_url not in BANNER_ROUTES:
+            link_url = valid_http_url(link_url)
         start_version = valid_version(entry.get('start_version', '0'))
         if not isinstance(title, str) or not title.strip() or len(title.strip()) > MAX_TITLE_LENGTH:
             raise HTTPException(422, f'第 {index + 1} 个 Banner 标题不能为空且最多 {MAX_TITLE_LENGTH} 个字符')
         if background_url is None:
             raise HTTPException(422, f'第 {index + 1} 个 Banner 背景图必须是 http/https 地址')
         if link_url is None:
-            raise HTTPException(422, f'第 {index + 1} 个 Banner 跳转链接必须是 http/https 地址')
+            raise HTTPException(422, f'第 {index + 1} 个 Banner 跳转目标须为完整的 http/https 地址或列表中的 App 路由')
         if start_version is None:
             raise HTTPException(422, f'第 {index + 1} 个 Banner 开始版本格式不正确')
         try:
@@ -129,6 +141,7 @@ async def operations_page(request: Request, package_name: str | None = Query(Non
     return templates.TemplateResponse(request=request, name='discovery_operations.html', context={
         'active_menu': 'discovery_operations', 'apps': apps, 'selected': selected,
         'settings': settings, 'banners': banners, 'csrf': csrf(request), 'channels': CHANNELS,
+        'banner_routes': BANNER_ROUTES,
         'contacts': contacts, 'contact_order': list(dict.fromkeys([*contacts, *CHANNELS])),
     })
 
@@ -164,6 +177,7 @@ async def save_operations(request: Request, package_name: str = Form(..., max_le
     if not await db.scalar(select(AppList.id).where(AppList.package_name == package_name).with_for_update()):
         raise HTTPException(404, '应用不存在')
     form = await request.form()
+    row = await db.scalar(config_query(package_name))
 
     # New generic Banner editor. The presence of this field deliberately takes
     # precedence over the legacy booking/recruitment settings below.
@@ -172,7 +186,9 @@ async def save_operations(request: Request, package_name: str = Form(..., max_le
             submitted = json.loads(str(form.get('banners_json') or '[]'))
         except (TypeError, ValueError):
             raise HTTPException(422, 'Banner 配置 JSON 无效') from None
-        settings = {'banners': normalize_banners(submitted)}
+        # Keep saved contacts available to the native cooperation page.
+        settings = read_settings(row, package_name) if row is not None else {}
+        settings['banners'] = normalize_banners(submitted)
     else:
         # Keep accepting old direct form submissions so already-open admin tabs
         # and old automation can be migrated without losing their settings.
@@ -197,7 +213,6 @@ async def save_operations(request: Request, package_name: str = Form(..., max_le
             'booking_enabled': form.get('booking_enabled') == '1',
             'contacts': [channel for _, channel in sorted(contacts)],
         }
-    row = await db.scalar(config_query(package_name))
     if row is None:
         row = AppConfig(package_name=package_name, app_version='', key=CONFIG_KEY, remark='发现页通用 Banner 配置')
         db.add(row)

@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from routers.host_settlement import (Admin, DB, check_csrf, csrf_token, guild_schema_ready, lock, lock_config,
                                      activate_host_account, notify_applicant, now, parse_fee, parse_share_bps,
                                      row, templates)
+from tools import get_page_params
 
 URL = '/admin/host-settlement/guilds'
 router = APIRouter(prefix=URL)
@@ -38,23 +39,32 @@ async def rows(db, sql, **params):
 
 
 @router.get('')
-async def guild_index(request: Request, admin: Admin, db: DB, page: int = Query(1, ge=1, le=10000)):
+async def guild_index(request: Request, admin: Admin, db: DB, page: int = Query(1, ge=1, le=10000),
+                      page_size: str = Query('50'), custom_page_size: str | None = Query(None)):
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     ready = await guild_schema_ready(db)
     guilds = await rows(db, 'SELECT * FROM host_guilds ORDER BY name') if ready else []
-    members = await rows(db, '''SELECT m.*, g.name AS guild_name, COALESCE(u.nickname, '') AS nickname
+    member_count = await db.scalar(text('SELECT COUNT(*) FROM host_guild_memberships')) if ready else 0
+    bill_count = await db.scalar(text('SELECT COUNT(*) FROM guild_settlement_statements')) if ready else 0
+    total = max(member_count or 0, bill_count or 0)
+    total_pages = 1 if page_size is None else (total + page_size - 1) // page_size
+    page = min(page, total_pages or 1)
+    paging = '' if page_size is None else ' LIMIT :page_size OFFSET :offset'
+    params = {'offset': (page - 1) * page_size if page_size is not None else 0, 'page_size': page_size or 0}
+    members = await rows(db, """SELECT m.*, g.name AS guild_name, COALESCE(u.nickname, '') AS nickname
         FROM host_guild_memberships m JOIN host_guilds g ON g.id = m.guild_id
         LEFT JOIN app_users u ON u.id = m.host_account_id AND u.user_id = m.host_user_id
-        ORDER BY CASE WHEN m.ended_at IS NULL THEN 0 ELSE 1 END, m.id DESC
-        LIMIT 51 OFFSET :offset''', offset=(page - 1) * 50) if ready else []
-    bills = await rows(db, '''SELECT b.*, g.name AS guild_name,
+        ORDER BY CASE WHEN m.ended_at IS NULL THEN 0 ELSE 1 END, m.id DESC""" + paging, **params) if ready else []
+    bills = await rows(db, """SELECT b.*, g.name AS guild_name,
         (SELECT MAX(m.host_user_id) FROM host_guild_memberships m WHERE m.host_account_id = b.recipient_id
             AND b.recipient_kind = 'host') AS host_uid
         FROM guild_settlement_statements b LEFT JOIN host_guilds g ON b.recipient_kind = 'guild' AND g.id = b.recipient_id
-        ORDER BY CASE WHEN b.status = 'paid' THEN 1 ELSE 0 END, b.month DESC, b.id DESC
-        LIMIT 51 OFFSET :offset''', offset=(page - 1) * 50) if ready else []
+        ORDER BY CASE WHEN b.status = 'paid' THEN 1 ELSE 0 END, b.month DESC, b.id DESC""" + paging, **params) if ready else []
     return templates.TemplateResponse(request, 'host_guild.html', dict(
-        active_menu='host-guilds', url=URL, ready=ready, guilds=guilds, members=members[:50], bills=bills[:50],
-        csrf=csrf_token(request), page=page, more=len(members) > 50 or len(bills) > 50),
+        active_menu='host-guilds', url=URL, ready=ready, guilds=guilds, members=members, bills=bills,
+        csrf=csrf_token(request), page_data={'page': page, 'page_size': page_size,
+        'page_size_value': 'all' if page_size is None else str(page_size), 'total': total,
+        'total_pages': total_pages}),
         headers={'Cache-Control': 'no-store'})
 
 

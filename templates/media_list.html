@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_pagination.html" import render_pagination %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h2>媒体列表</h2>
@@ -118,19 +119,7 @@
             </tbody>
         </table>
     </div>
-    <div class="p-3 d-flex justify-content-between align-items-center">
-        <span>共 {{ page_data.total }} 条，第 {{ page_data.page }} / {{ page_data.total_pages }} 页</span>
-        <nav>
-            <ul class="pagination mb-0">
-                <li class="page-item {% if page_data.page == 1 %}disabled{% endif %}">
-                    <a class="page-link" href="/admin/media?keyword={{ keyword }}&is_video={{ is_video or '' }}&is_vip={{ is_vip or '' }}&page={{ page_data.page-1 }}">上一页</a>
-                </li>
-                <li class="page-item {% if page_data.page == page_data.total_pages %}disabled{% endif %}">
-                    <a class="page-link" href="/admin/media?keyword={{ keyword }}&is_video={{ is_video or '' }}&is_vip={{ is_vip or '' }}&page={{ page_data.page+1 }}">下一页</a>
-                </li>
-            </ul>
-        </nav>
-    </div>
+    {{ render_pagination('/admin/media', page_data, {'keyword': keyword, 'is_video': is_video, 'is_vip': is_vip}, '媒体列表分页') }}
 </div>
 
 <!-- 新增媒体弹窗 -->

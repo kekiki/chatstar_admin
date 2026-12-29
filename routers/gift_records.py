@@ -13,6 +13,7 @@ from models.transaction import ASSET_DIAMOND, TRANSACTION_GIFT, TRANSACTION_REFU
 from routers.asset_refunds import MAX_WALLET_VALUE, check_diamond_refund, create_refund, refund_csrf_token
 from routers.auth import require_login
 from routers.record_dates import date_range, display_time
+from tools import get_page_params
 
 router = APIRouter()
 templates = Jinja2Templates(directory='templates')
@@ -62,8 +63,10 @@ async def gift_records(
     receiver_id: str = Query('', pattern=r'^[0-9]{0,10}$'),
     gift_id: str = Query('', pattern=r'^[0-9]{0,10}$'),
     refund_status: str = Query(''), start_date: str = Query(''), end_date: str = Query(''),
-    page: int = Query(1, ge=1, le=2_147_483_647), page_size: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=2_147_483_647), page_size: str = Query('20'),
+    custom_page_size: str | None = Query(None),
 ):
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     filters = dict(sender_id=sender_id, receiver_id=receiver_id, gift_id=gift_id,
                    refund_status=refund_status, start_date=start_date, end_date=end_date)
     charged, refunded = -Transaction.amount, _refunded_amount()
@@ -99,23 +102,31 @@ async def gift_records(
     if refund_status:
         count = with_debit(count)
     total = await db.scalar(count.where(*conditions))
-    total_pages = (total + page_size - 1) // page_size
+    total_pages = 1 if page_size is None else (total + page_size - 1) // page_size
     page = min(page, total_pages or 1)
     query = with_debit(select(
         GiftRecord.id, GiftRecord.sender_id, GiftRecord.receiver_id, GiftRecord.gift_id, GiftRecord.created_time,
         GiftCharge.gift_name, Gift.gift_name.label('catalog_name'), GiftCharge.quantity, GiftCharge.unit_diamonds,
         charged.label('charged'), refunded.label('refunded'),
     )).outerjoin(Gift, Gift.id == GiftRecord.gift_id)
-    rows = (await db.execute(query.where(*conditions).order_by(
-        GiftRecord.created_time.desc().nulls_last(), GiftRecord.id.desc(),
-    ).offset((page - 1) * page_size).limit(page_size))).all()
+    query = query.where(*conditions).order_by(GiftRecord.created_time.desc().nulls_last(), GiftRecord.id.desc())
+    if page_size is not None:
+        query = query.offset(offset).limit(page_size)
+    rows = (await db.execute(query)).all()
 
     def page_link(number):
-        return '?' + urlencode({k: v for k, v in filters.items() if v} | {'page': number, 'page_size': page_size})
+        return '?' + urlencode({k: v for k, v in filters.items() if v} | {
+            'page': number, 'page_size': 'all' if page_size is None else page_size,
+        })
 
     return templates.TemplateResponse(request, 'gift_records.html', {
         'active_menu': 'gift_records', 'filters': filters, 'refund_states': REFUND_STATES,
-        'records': [_format_record(row) for row in rows], 'total': total, 'page': page, 'total_pages': total_pages,
+        'records': [_format_record(row) for row in rows],
+        'page_data': {
+            'page': page, 'page_size': page_size,
+            'page_size_value': 'all' if page_size is None else str(page_size),
+            'total': total, 'total_pages': total_pages,
+        },
         'refund_csrf': _csrf_token(request),
         'previous_url': page_link(page - 1) if page > 1 else None,
         'next_url': page_link(page + 1) if page < total_pages else None,

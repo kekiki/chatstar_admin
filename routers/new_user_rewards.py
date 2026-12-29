@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
 from models import AppList, AppNewUserReward
+from tools import get_page_params
 
 router = APIRouter(prefix='/admin')
 templates = Jinja2Templates(directory='templates')
@@ -32,15 +33,26 @@ class NewRewardSettings(RewardSettings):
 
 
 @router.get('/new_user_rewards', response_class=HTMLResponse)
-async def new_user_rewards_page(request: Request, package_name: str = '', db: AsyncSession = Depends(get_db)):
+async def new_user_rewards_page(request: Request, package_name: str = '', page: int = Query(1),
+                                page_size: str = Query('10'), custom_page_size: str | None = Query(None),
+                                db: AsyncSession = Depends(get_db)):
     apps = (await db.scalars(select(AppList).order_by(AppList.app_name, AppList.package_name))).all()
     rewards = {reward.package_name: reward for reward in await db.scalars(select(AppNewUserReward))}
+    rows = [(app, rewards[app.package_name]) for app in apps
+            if app.package_name in rewards and (not package_name or app.package_name == package_name)]
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
+    total = len(rows)
+    total_pages = 1 if page_size is None else (total + page_size - 1) // page_size
+    page = min(page, total_pages or 1)
+    visible_rows = rows if page_size is None else rows[offset:offset + page_size]
     return templates.TemplateResponse(request, 'new_user_rewards.html', {
         'active_menu': 'new_user_rewards',
         'apps': apps,
         'unconfigured_apps': [app for app in apps if app.package_name and app.package_name not in rewards],
-        'rows': [(app, rewards[app.package_name]) for app in apps
-                 if app.package_name in rewards and (not package_name or app.package_name == package_name)],
+        'rows': visible_rows,
+        'page_data': {'page': page, 'page_size': page_size,
+                      'page_size_value': 'all' if page_size is None else str(page_size),
+                      'total': total, 'total_pages': total_pages},
         'selected_package': package_name,
         'max_amount': MAX_AMOUNT,
     })

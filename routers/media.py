@@ -83,7 +83,8 @@ async def media_list(
     request: Request,
     db: AsyncSession = Depends(get_db),
     page: int = Query(1),
-    page_size: int = Query(10),
+    page_size: str = Query("10"),
+    custom_page_size: str | None = Query(None),
     keyword: str = Query("", description="全字段模糊搜索"),
     is_video: str = Query(None, description="是否视频筛选, true/false"),
     is_vip: str = Query(None, description="是否VIP筛选, true/false"),
@@ -91,7 +92,7 @@ async def media_list(
 ):
     from routers.auth import require_login
     _user = require_login(request, db)
-    page, page_size, offset = get_page_params(page, page_size)
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     q = select(models.Media).order_by(models.Media.created_time.desc())
 
     if keyword:

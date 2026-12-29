@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from "_pagination.html" import render_pagination %}
 {% block content %}
 {% set settlement_url = '/admin/host-settlement' %}
 {% set tabs = {
@@ -412,22 +413,7 @@
             </table>
         </div>
 
-        <div class="card-footer bg-white d-flex flex-wrap align-items-center justify-content-between gap-2 py-3">
-            <span class="small text-body-secondary">第 {{ page }} 页 · 本页 {{ records|length }} 条记录</span>
-            <nav aria-label="记录分页">
-                {% set page_url = settlement_url ~ '?tab=' ~ tab ~ ('&search=' ~ search if search else '') %}
-                <ul class="pagination pagination-sm mb-0">
-                    <li class="page-item{% if page == 1 %} disabled{% endif %}">
-                        {% if page > 1 %}<a class="page-link" href="{{ page_url }}&amp;page={{ page - 1 }}">上一页</a>
-                        {% else %}<span class="page-link">上一页</span>{% endif %}
-                    </li>
-                    <li class="page-item{% if not has_more %} disabled{% endif %}">
-                        {% if has_more %}<a class="page-link" href="{{ page_url }}&amp;page={{ page + 1 }}">下一页</a>
-                        {% else %}<span class="page-link">下一页</span>{% endif %}
-                    </li>
-                </ul>
-            </nav>
-        </div>
+        {{ render_pagination(settlement_url, page_data, {'tab': tab, 'search': search}, '结算记录分页') }}
     </section>
     {% endif %}
 </div>

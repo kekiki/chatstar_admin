@@ -15,7 +15,8 @@ async def app_review(
     request: Request,
     db: AsyncSession = Depends(get_db),
     page: int = Query(1),
-    page_size: int = Query(10),
+    page_size: str = Query("10"),
+    custom_page_size: str | None = Query(None),
     review_package_name: str = Query(None, description="审核配置-应用筛选"),
     review_app_version: str = Query("", description="审核配置-版本筛选"),
     _user=Depends(lambda: None)
@@ -26,7 +27,7 @@ async def app_review(
     apps_result = await db.execute(apps_stmt)
     apps = apps_result.scalars().all()
 
-    page, page_size, offset = get_page_params(page, page_size)
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     review_q = select(models.AppReview)
 
     if review_package_name:

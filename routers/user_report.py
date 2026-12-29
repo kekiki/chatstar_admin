@@ -18,9 +18,10 @@ async def user_report_list(
     request: Request,
     db: AsyncSession = Depends(get_db),
     page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
+    page_size: str = Query("10"),
+    custom_page_size: str | None = Query(None),
 ):
-    _, _, offset = get_page_params(page, page_size)
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     query = select(UserReport).order_by(UserReport.created_time.desc().nulls_last(), UserReport.id.desc())
     page_data = await paginate_query(db, query, offset, page_size)
 

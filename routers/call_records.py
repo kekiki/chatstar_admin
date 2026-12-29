@@ -18,6 +18,7 @@ from models.transaction import (
 from routers.asset_refunds import MAX_WALLET_VALUE, check_diamond_refund, create_refund, refund_csrf_token
 from routers.auth import require_login
 from routers.record_dates import date_range, display_time
+from tools import get_page_params
 
 router = APIRouter()
 templates = Jinja2Templates(directory='templates')
@@ -169,8 +170,10 @@ async def call_records(
     anchor_id: str = Query('', pattern=r'^[0-9]{0,10}$'),
     call_type: str = Query(''), end_reason: str = Query(''),
     start_date: str = Query(''), end_date: str = Query(''),
-    page: int = Query(1, ge=1, le=2_147_483_647), page_size: int = Query(20, ge=1, le=100),
+    page: int = Query(1, ge=1, le=2_147_483_647), page_size: str = Query('20'),
+    custom_page_size: str | None = Query(None),
 ):
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     filters = dict(user_id=user_id, anchor_id=anchor_id, call_type=call_type, end_reason=end_reason,
                    start_date=start_date, end_date=end_date)
     records = _records()
@@ -201,11 +204,12 @@ async def call_records(
         conditions.append(c.dialed_at < stop_at)
 
     total = await db.scalar(select(func.count()).select_from(records).where(*conditions))
-    total_pages = (total + page_size - 1) // page_size
+    total_pages = 1 if page_size is None else (total + page_size - 1) // page_size
     page = min(page, total_pages or 1)
-    rows = (await db.execute(select(records).where(*conditions)
-                             .order_by(c.dialed_at.desc().nulls_last(), c.legacy, c.id.desc())
-                             .offset((page - 1) * page_size).limit(page_size))).all()
+    query = select(records).where(*conditions).order_by(c.dialed_at.desc().nulls_last(), c.legacy, c.id.desc())
+    if page_size is not None:
+        query = query.offset(offset).limit(page_size)
+    rows = (await db.execute(query)).all()
 
     audit_ids = [row.id for row in rows if row.tracks_assets]
     totals = {}
@@ -214,11 +218,18 @@ async def call_records(
             totals[entry.call_audit_id, entry.asset_type] = (entry.charged, entry.refunded)
 
     def page_link(number):
-        return '?' + urlencode({k: v for k, v in filters.items() if v} | {'page': number, 'page_size': page_size})
+        return '?' + urlencode({k: v for k, v in filters.items() if v} | {
+            'page': number, 'page_size': 'all' if page_size is None else page_size,
+        })
 
     return templates.TemplateResponse(request, 'call_records.html', {
         'active_menu': 'call_records', 'filters': filters, 'call_types': CALL_TYPES, 'reasons': REASON_FILTERS,
-        'records': [_format_record(row, totals) for row in rows], 'total': total, 'page': page, 'total_pages': total_pages,
+        'records': [_format_record(row, totals) for row in rows],
+        'page_data': {
+            'page': page, 'page_size': page_size,
+            'page_size_value': 'all' if page_size is None else str(page_size),
+            'total': total, 'total_pages': total_pages,
+        },
         'asset_slugs': tuple(ASSETS), 'refund_csrf': _csrf_token(request),
         'previous_url': page_link(page - 1) if page > 1 else None,
         'next_url': page_link(page + 1) if page < total_pages else None,

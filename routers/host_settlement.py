@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from models.message import ChatMessage, SYSTEM_USER_ID
 from routers.auth import require_login
+from tools import get_page_params
 
 router = APIRouter(prefix='/admin/host-settlement')
 templates = Jinja2Templates(directory='templates')
@@ -129,8 +130,10 @@ templates.env.filters['signed_time'] = signed_time
 @router.get('')
 async def index(request: Request, admin: Admin, db: DB,
                 tab: Literal['applications', 'payouts', 'earnings'] = 'applications',
-                page: int = Query(1, ge=1, le=10000), search: int | None = Query(None, ge=1)):
+                page: int = Query(1, ge=1, le=10000), search: int | None = Query(None, ge=1),
+                page_size: str = Query('50'), custom_page_size: str | None = Query(None)):
     await ensure_card_income_column(db)
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     config = await row(db, '''SELECT recruiting, diamonds_per_usd, call_share_bps, gift_share_bps, net_revenue_bps,
         card_income_enabled,
         agreement_version
@@ -162,10 +165,19 @@ async def index(request: Request, admin: Admin, db: DB,
             WHERE e.recognized_at IS NOT NULL AND (CAST(:search AS BIGINT) IS NULL OR a.user_id = :search OR a.host_user_id = :search)
             ORDER BY e.recognized_at DESC, e.id DESC''',
     }
-    records = (await db.execute(text(queries[tab] + ' LIMIT 51 OFFSET :offset'), limit)).mappings().all()
+    total = (await db.execute(text(f'SELECT COUNT(*) FROM ({queries[tab]}) AS settlement_count'), limit)).scalar_one()
+    total_pages = 1 if page_size is None else (total + page_size - 1) // page_size
+    if page_size is None:
+        records = (await db.execute(text(queries[tab]), limit)).mappings().all()
+    else:
+        limit.update(offset=(page - 1) * page_size)
+        records = (await db.execute(text(queries[tab] + ' LIMIT :page_size OFFSET :offset'), {**limit, 'page_size': page_size})).mappings().all()
     return templates.TemplateResponse(request, 'host_settlement.html', {
-        'active_menu': 'host-settlement', 'tab': tab, 'page': page, 'search': search, 'has_more': len(records) > 50,
-        'records': records[:50], 'config': config, 'csrf': csrf_token(request),
+        'active_menu': 'host-settlement', 'tab': tab, 'page': page, 'search': search,
+        'records': records, 'config': config, 'csrf': csrf_token(request),
+        'page_data': {'page': page, 'page_size': page_size,
+                      'page_size_value': 'all' if page_size is None else str(page_size),
+                      'total': total, 'total_pages': total_pages},
         'rejection_reason_max': REJECTION_REASON_MAX,
     }, headers={'Cache-Control': 'no-store'})
 

@@ -4,6 +4,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
+from tools import get_page_params, paginate_query
 import models
 
 router = APIRouter()
@@ -11,13 +12,16 @@ templates = Jinja2Templates(directory="templates")
 
 
 @router.get("/admin/app_config", response_class=HTMLResponse)
-async def app_config_list(request: Request, db: AsyncSession = Depends(get_db), _user=Depends(lambda: None)):
+async def app_config_list(request: Request, db: AsyncSession = Depends(get_db), page: int = Query(1),
+                          page_size: str = Query('10'), custom_page_size: str | None = Query(None),
+                          _user=Depends(lambda: None)):
     from routers.auth import require_login
     _user = require_login(request, db)
-    configs = (await db.scalars(select(models.AppConfig).order_by(models.AppConfig.id.desc()))).all()
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
+    page_data = await paginate_query(db, select(models.AppConfig).order_by(models.AppConfig.id.desc()), offset, page_size)
     apps = (await db.scalars(select(models.AppList).order_by(models.AppList.id))).all()
     tpl = templates.env.get_template("app_config_list.html")
-    return HTMLResponse(tpl.render({"request": request, "active_menu": "app_config", "configs": configs, "apps": apps}))
+    return HTMLResponse(tpl.render({"request": request, "active_menu": "app_config", "configs": page_data['list'], "apps": apps, "page_data": page_data}))
 
 @router.post("/admin/api/add_app_config")
 async def add_app_config(

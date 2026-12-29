@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_pagination.html" import render_pagination %}
 {% block content %}
 <h2 class="mb-3">送礼记录</h2>
 <form action="/admin/gift_records" method="get" class="row g-3 mb-3 align-items-end">
@@ -77,17 +78,7 @@
             </tbody>
         </table>
     </div>
-    <div class="p-3 d-flex justify-content-between align-items-center">
-        <span>共 {{ total }} 条{% if total_pages %}，第 {{ page }} / {{ total_pages }} 页{% endif %}</span>
-        {% if previous_url or next_url %}
-        <nav aria-label="送礼记录分页">
-            <ul class="pagination mb-0">
-                {% if previous_url %}<li class="page-item"><a class="page-link" href="{{ previous_url }}">上一页</a></li>{% endif %}
-                {% if next_url %}<li class="page-item"><a class="page-link" href="{{ next_url }}">下一页</a></li>{% endif %}
-            </ul>
-        </nav>
-        {% endif %}
-    </div>
+    {{ render_pagination('/admin/gift_records', page_data, filters, '送礼记录分页') }}
 </div>
 {% set diamond_refund_note = '仅退回送礼方钱包，不撤回礼物或扣减收礼方收益。' %}
 {% include "asset_refund_modal.html" %}

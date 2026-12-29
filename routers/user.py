@@ -39,7 +39,8 @@ async def user_list(
     request: Request,
     db: AsyncSession = Depends(get_db),
     page: int = Query(1),
-    page_size: int = Query(10, ge=1, le=100),
+    page_size: str = Query("10"),
+    custom_page_size: str | None = Query(None),
     keyword: str = Query("", description="全字段模糊搜索"),
     start_date: str = Query(""),
     end_date: str = Query(""),
@@ -50,7 +51,7 @@ async def user_list(
     apps_stmt = select(models.AppList)
     apps_result = await db.execute(apps_stmt)
     apps = apps_result.scalars().all()
-    page, page_size, offset = get_page_params(page, page_size)
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     q = select(models.AppUser).where(models.AppUser.is_anchor == False).order_by(models.AppUser.created_time.desc())
 
     if keyword:

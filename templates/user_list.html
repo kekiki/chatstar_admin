@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_pagination.html" import render_pagination %}
 {% from "_online_status.html" import online_status_badge %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
@@ -70,8 +71,8 @@
                     <th>IP</th>
                     <th>语言</th>
                     <th class="small-cell">余额</th>
-                    <th class="small-cell">通话卡</th>
-                    <th class="small-cell">匹配卡</th>
+                    <th class="small-cell">剩余通话卡</th>
+                    <th class="small-cell">剩余匹配卡</th>
                     <th class="small-cell">VIP</th>
                     <th class="ellipsis-cell">VIP到期</th>
                     <th title="最近一次有效上报的版本；未上报时显示注册版本">最近使用 App 版本</th>
@@ -160,8 +161,7 @@
                         <span class="text-muted">未上报</span>
                         {% endif %}
                     </td>
-                    <td class="app-version-reported-at">{{ item.last_app_version_reported_at | version_report_time }}
-                    </td>
+                    <td class="app-version-reported-at">{{ item.last_app_version_reported_at | version_report_time }}</td>
                     <td>
                         {% if item.account_status is none %}
                         <span class="badge bg-success">正常</span>
@@ -222,20 +222,7 @@
             </tbody>
         </table>
     </div>
-    <!-- 分页 -->
-    <div class="p-3 d-flex justify-content-between align-items-center">
-        <span>共 {{ page_data.total }} 条，第 {{ page_data.page }} / {{ page_data.total_pages }} 页</span>
-        <nav>
-            <ul class="pagination mb-0">
-                <li class="page-item {% if page_data.page == 1 %}disabled{% endif %}">
-                    <a class="page-link" href="/admin/user?keyword={{ keyword }}&page={{ page_data.page-1 }}">上一页</a>
-                </li>
-                <li class="page-item {% if page_data.page == page_data.total_pages %}disabled{% endif %}">
-                    <a class="page-link" href="/admin/user?keyword={{ keyword }}&page={{ page_data.page+1 }}">下一页</a>
-                </li>
-            </ul>
-        </nav>
-    </div>
+    {{ render_pagination('/admin/user', page_data, {'keyword': keyword, 'start_date': start_date, 'end_date': end_date}, '用户列表分页') }}
 </div>
 
 <!-- 编辑用户弹窗 -->

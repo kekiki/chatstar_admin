@@ -1,0 +1,46 @@
+{% macro render_pagination(base_url, page_data, query_params={}, aria_label='列表分页') %}
+{% set standard_sizes = [10, 20, 50, 100] %}
+{% set current_size = page_data.page_size %}
+{% set current_size_value = page_data.page_size_value or 'all' %}
+<div class="pagination-bar d-flex flex-wrap justify-content-between align-items-center gap-2 p-3">
+    <span class="text-body-secondary small">
+        共 {{ page_data.total }} 条{% if page_data.total_pages %}，第 {{ page_data.page }} / {{ page_data.total_pages }} 页{% endif %}
+    </span>
+    <div class="d-flex flex-wrap align-items-center justify-content-end gap-2">
+        <form method="get" action="{{ base_url }}" class="d-flex flex-wrap align-items-center gap-2">
+            {% for key, value in query_params.items() %}
+            {% if value is not none and value != '' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}
+            {% endfor %}
+            <input type="hidden" name="page" value="1">
+            <label class="small text-nowrap" for="page-size-{{ page_data.page }}">每页</label>
+            <select class="form-select form-select-sm" style="width:auto" id="page-size-{{ page_data.page }}" name="page_size" onchange="this.form.querySelector('[name=custom_page_size]').required = this.value === 'custom';">
+                {% for size in standard_sizes %}<option value="{{ size }}"{% if current_size == size %} selected{% endif %}>{{ size }}</option>{% endfor %}
+                <option value="all"{% if current_size is none %} selected{% endif %}>全部</option>
+                <option value="custom"{% if current_size is not none and current_size not in standard_sizes %} selected{% endif %}>自定义</option>
+            </select>
+            <input class="form-control form-control-sm" style="width:92px" type="number" min="1" step="1" name="custom_page_size" value="{% if current_size is not none and current_size not in standard_sizes %}{{ current_size }}{% endif %}" placeholder="条数" aria-label="自定义每页条数">
+            <button class="btn btn-sm btn-outline-primary" type="submit">应用</button>
+        </form>
+        <form method="get" action="{{ base_url }}" class="d-flex align-items-center gap-2">
+            {% for key, value in query_params.items() %}
+            {% if value is not none and value != '' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}
+            {% endfor %}
+            <input type="hidden" name="page_size" value="{{ current_size_value }}">
+            {% if current_size is not none and current_size not in standard_sizes %}<input type="hidden" name="custom_page_size" value="{{ current_size }}">{% endif %}
+            <label class="small text-nowrap" for="page-number-{{ page_data.page }}">跳转</label>
+            <input class="form-control form-control-sm" style="width:78px" type="number" min="1" max="{{ page_data.total_pages or 1 }}" name="page" value="{{ page_data.page }}" aria-label="页码">
+            <button class="btn btn-sm btn-outline-secondary" type="submit">查看</button>
+        </form>
+        <nav aria-label="{{ aria_label }}">
+            <ul class="pagination pagination-sm mb-0">
+                <li class="page-item{% if page_data.page <= 1 %} disabled{% endif %}">
+                    {% if page_data.page > 1 %}<a class="page-link" href="{{ base_url }}?{% for key, value in query_params.items() if value is not none and value != '' %}{{ key|urlencode }}={{ value|urlencode }}&amp;{% endfor %}page={{ page_data.page - 1 }}&amp;page_size={{ current_size_value }}{% if current_size is not none and current_size not in standard_sizes %}&amp;custom_page_size={{ current_size }}{% endif %}">上一页</a>{% else %}<span class="page-link">上一页</span>{% endif %}
+                </li>
+                <li class="page-item{% if page_data.page >= page_data.total_pages %} disabled{% endif %}">
+                    {% if page_data.page < page_data.total_pages %}<a class="page-link" href="{{ base_url }}?{% for key, value in query_params.items() if value is not none and value != '' %}{{ key|urlencode }}={{ value|urlencode }}&amp;{% endfor %}page={{ page_data.page + 1 }}&amp;page_size={{ current_size_value }}{% if current_size is not none and current_size not in standard_sizes %}&amp;custom_page_size={{ current_size }}{% endif %}">下一页</a>{% else %}<span class="page-link">下一页</span>{% endif %}
+                </li>
+            </ul>
+        </nav>
+    </div>
+</div>
+{% endmacro %}

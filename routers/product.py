@@ -27,7 +27,8 @@ async def product_list(
     request: Request,
     db: AsyncSession = Depends(get_db),
     page: int = Query(1),
-    page_size: int = Query(10),
+    page_size: str = Query("10"),
+    custom_page_size: str | None = Query(None),
     keyword: str = Query("", description="全字段模糊搜索"),
     _user=Depends(lambda: None)
 ):
@@ -36,7 +37,7 @@ async def product_list(
     apps_stmt = select(models.AppList)
     apps_result = await db.execute(apps_stmt)
     apps = apps_result.scalars().all()
-    page, page_size, offset = get_page_params(page, page_size)
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     q = select(models.Product).order_by(models.Product.package_name).order_by(models.Product.type).order_by(models.Product.currency_price)
 
     if keyword:

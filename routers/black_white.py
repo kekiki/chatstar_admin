@@ -35,7 +35,8 @@ async def black_white_list(
     status: int = Query(-1, ge=-1, le=BlackWhiteStatus.WHITE),
     keyword: str = Query(""),
     page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
+    page_size: str = Query("10"),
+    custom_page_size: str | None = Query(None),
 ):
     model, identifier, _, identifier_label = LIST_TYPES[kind]
     query = select(model).order_by(model.created_time.desc().nulls_last(), model.id.desc())
@@ -46,7 +47,7 @@ async def black_white_list(
         search_column = cast(identifier, String) if kind == "user" else identifier
         query = query.where(search_column.contains(keyword, autoescape=True))
 
-    _, _, offset = get_page_params(page, page_size)
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     page_data = await paginate_query(db, query, offset, page_size)
 
     return templates.TemplateResponse(request, "black_white_list.html", {

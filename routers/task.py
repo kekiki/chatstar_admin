@@ -18,7 +18,8 @@ async def task_list(
     request: Request,
     db: AsyncSession = Depends(get_db),
     page: int = Query(1),
-    page_size: int = Query(20),
+    page_size: str = Query("20"),
+    custom_page_size: str | None = Query(None),
     keyword: str = Query("", description="全字段模糊搜索"),
     category: int = Query(-1, description="任务分类筛选"),
     audience: str = Query("", description="任务对象筛选"),
@@ -26,7 +27,7 @@ async def task_list(
 ):
     from routers.auth import require_login
     _user = require_login(request, db)
-    page, page_size, offset = get_page_params(page, page_size)
+    page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     q = select(models.Task).order_by(models.Task.category.asc(), models.Task.sort.asc(), models.Task.id.asc())
 
     if keyword:

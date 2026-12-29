@@ -1,0 +1,9 @@
+{% macro catalog_settings_fields(prefix) %}
+<div class="mb-3 form-check form-switch">
+    <input class="form-check-input" type="checkbox" role="switch" name="enabled" id="{{ prefix }}Enabled" checked>
+    <label class="form-check-label" for="{{ prefix }}Enabled">启用</label>
+</div>
+{% endmacro %}
+{% macro catalog_status_cell(item) %}
+<td class="small-cell"><span class="badge {{ 'bg-success' if item.enabled else 'bg-secondary' }}">{{ '已启用' if item.enabled else '已关闭' }}</span></td>
+{% endmacro %}

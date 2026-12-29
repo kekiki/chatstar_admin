@@ -72,11 +72,19 @@ async def order_list(
         if getattr(app, "package_name", None)
     }
 
-    product_result = await db.execute(select(models.Product).order_by(models.Product.id))
+    product_result = await db.scalars(select(models.Product).order_by(models.Product.id.desc()))
+    products_by_key = {}
+    for product in product_result:
+        products_by_key.setdefault((product.package_name, product.sku, product.type), []).append(product)
     product_price_map = {}
-    for product in product_result.scalars().all():
-        if getattr(product, "package_name", None) and getattr(product, "sku", None):
-            product_price_map[(product.package_name, product.sku, product.type)] = product.currency_price
+    for order in page_data['list']:
+        if order.product_snapshot is not None:
+            product_price_map[order.id] = order.product_snapshot['currency_price']
+            continue
+        for product in products_by_key.get((order.package_name, order.sku, order.type), ()):
+            if product.catalog_created_at is None or product.catalog_created_at < (order.created_time or 0):
+                product_price_map[order.id] = product.currency_price
+                break
 
     return templates.TemplateResponse(request, "order_list.html", {
         "request": request,
@@ -134,22 +142,27 @@ async def _grant_order_assets(db: AsyncSession, order: models.PayOrder, now: int
     if not order.user_id:
         raise HTTPException(409, "订单缺少用户信息，无法补单")
 
-    # 用户、主播和订单是跨 APP 共用的。商品历史上按 APP 配置，但补单不能
-    # 因为订单的 package_name 与当前商品配置或用户的注册 APP 不一致而失败。
-    # 如果仍有同 SKU/类型的多条配置，优先沿用订单 APP 的配置，再取最新配置，
-    # 这样既支持跨 APP 补单，也保持现有 APP 的商品选择行为。
-    product = await db.scalar(
-        select(models.Product)
-        .where(
-            models.Product.sku == order.sku,
-            models.Product.type == order.type,
+    if order.product_snapshot is not None:
+        terms = order.product_snapshot
+        product = models.Product(diamonds=terms['diamonds'], reward_diamonds=terms['reward_diamonds'],
+                                 vip_days=terms['vip_days'])
+    else:
+        # Legacy orders may be supplemented across apps; prefer the order's
+        # original package without using a revision added after it was placed.
+        product = await db.scalar(
+            select(models.Product)
+            .where(
+                models.Product.sku == order.sku,
+                models.Product.type == order.type,
+                or_(models.Product.catalog_created_at.is_(None),
+                    models.Product.catalog_created_at < (order.created_time or 0)),
+            )
+            .order_by(
+                case((models.Product.package_name == order.package_name, 0), else_=1),
+                models.Product.id.desc(),
+            )
+            .limit(1)
         )
-        .order_by(
-            case((models.Product.package_name == order.package_name, 0), else_=1),
-            models.Product.id.desc(),
-        )
-        .limit(1)
-    )
     if product is None:
         raise HTTPException(409, "未找到匹配 SKU 和类型的商品，无法补单")
 

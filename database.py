@@ -91,6 +91,39 @@ def _upgrade_package_payment_channels(sync_conn):
                       .bindparams(bindparam('channels', value=[], type_=JSON)))
 
 
+def _upgrade_catalog_availability(sync_conn):
+    """Keep existing products and gifts enabled by default."""
+    from sqlalchemy import Text, inspect, text
+
+    inspector = inspect(sync_conn)
+    guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+    for table in ('app_products', 'app_gifts'):
+        if not inspector.has_table(table):
+            continue
+        columns = {column['name']: column['type'] for column in inspector.get_columns(table)}
+        if 'enabled' not in columns:
+            sync_conn.execute(text(f'ALTER TABLE {table} ADD COLUMN{guard} enabled BOOLEAN NOT NULL DEFAULT TRUE'))
+        if table == 'app_products':
+            for name in ('start_version', 'end_version'):
+                if name not in columns:
+                    sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN{guard} {name} VARCHAR(32) NOT NULL DEFAULT '0'"))
+            if 'catalog_created_at' not in columns:
+                sync_conn.execute(text(f'ALTER TABLE {table} ADD COLUMN{guard} catalog_created_at BIGINT'))
+
+        elif (sync_conn.dialect.name == 'postgresql' and 'gift_name' in columns
+              and not isinstance(columns['gift_name'], Text)):
+            sync_conn.execute(text('ALTER TABLE app_gifts ALTER COLUMN gift_name TYPE TEXT'))
+
+
+def _upgrade_order_product_snapshot(sync_conn):
+    from sqlalchemy import inspect, text
+
+    columns = {column['name'] for column in inspect(sync_conn).get_columns('pay_orders')}
+    if 'product_snapshot' not in columns:
+        guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+        sync_conn.execute(text(f'ALTER TABLE pay_orders ADD COLUMN{guard} product_snapshot JSON'))
+
+
 def _upgrade_product_channel_rewards(sync_conn):
     from sqlalchemy import inspect, text
 
@@ -143,6 +176,8 @@ async def init_db_tables():
         await conn.run_sync(_upgrade_host_task_timezone)
         await conn.run_sync(_upgrade_package_payment_channels)
         await conn.run_sync(_upgrade_product_channel_rewards)
+        await conn.run_sync(_upgrade_catalog_availability)
+        await conn.run_sync(_upgrade_order_product_snapshot)
         await conn.run_sync(_upgrade_media_playback)
         await conn.run_sync(_upgrade_user_app_version)
         await conn.run_sync(_upgrade_host_card_income)

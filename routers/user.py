@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request, Depends, Query, Body
+from fastapi import APIRouter, Request, Depends, Query, Body, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from passlib.hash import pbkdf2_sha256
@@ -6,6 +6,7 @@ from sqlalchemy import select, or_, cast, String, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from presence_client import get_online_statuses
+from routers.host_settlement import activate_host_account, check_csrf, csrf_token, row as settlement_row
 from routers.record_dates import REPORT_TZ
 from tools import get_page_params, paginate_query
 import models
@@ -128,6 +129,7 @@ async def user_list(
         "page_data": page_data,
         "online_statuses": await get_online_statuses(user_ids),
         "linked_host_ids": linked_host_ids,
+        "promotion_csrf": csrf_token(request),
         "keyword": keyword,
         "start_date": start_date,
         "end_date": end_date,
@@ -259,11 +261,45 @@ async def update_user(
         }
     }
 
+@router.post("/admin/api/promote_to_anchor")
+async def promote_to_anchor(
+    request: Request,
+    user_id: int = Body(...),
+    csrf: str = Body(...),
+    db: AsyncSession = Depends(get_db),
+):
+    from routers.auth import require_login
+    require_login(request, db)
+    check_csrf(request, csrf)
+    if db.get_bind().dialect.name == 'sqlite':
+        # Match the settlement workflow's lock order on SQLite as well.
+        await db.execute(text('UPDATE app_users SET is_anchor = is_anchor WHERE user_id = :uid'), {'uid': user_id})
+    user = await db.scalar(select(models.AppUser).where(models.AppUser.user_id == user_id).with_for_update())
+    if user is None:
+        raise HTTPException(404, '用户不存在')
+    if user.is_anchor:
+        raise HTTPException(409, '该用户已经是主播')
+    status = await db.scalar(select(models.BlackWhiteUser.id).where(
+        models.BlackWhiteUser.user_id == user_id, models.BlackWhiteUser.status.in_((0, 1))
+    ).limit(1))
+    if user.is_review or status is not None:
+        raise HTTPException(409, '不能将审核账号或黑名单账号切换为主播')
+    binding = await settlement_row(db, """SELECT account_id FROM host_applications
+        WHERE (account_id = :id AND user_id = :uid) OR (host_account_id = :id AND host_user_id = :uid)
+        LIMIT 1""", id=user.id, uid=user_id)
+    if binding is not None:
+        raise HTTPException(409, '该账号已有主播申请或绑定，请在主播结算中处理')
+    # This only changes the original account's role. It never creates an agreement or enables USD settlement.
+    await activate_host_account(db, user.id, user_id)
+    await db.commit()
+    return {'code': 200, 'msg': '已切换为主播，用户 ID 不变'}
+
+
 @router.put("/admin/api/change_password")
 async def change_password(
     request: Request,
     user_id: int = Body(...),
-    new_password: str = Body(..., min_length=1),
+    new_password: str = Body(..., min_length=1, max_length=128),
     db: AsyncSession = Depends(get_db),
     _user = Depends(lambda: None)
 ):
@@ -274,6 +310,19 @@ async def change_password(
     user = result.scalar_one_or_none()
     if not user:
         return {"code": 404, "msg": "用户不存在"}
+
+    if not new_password.strip():
+        raise HTTPException(422, '新密码不能全为空白')
+    if user.is_anchor:
+        link = await settlement_row(db, """SELECT account_id, user_id FROM host_applications
+            WHERE host_account_id = :id AND host_user_id = :uid""", id=user.id, uid=user.user_id)
+        if link is not None:
+            # Historical independent host profiles authenticate through their original account.
+            user = await db.scalar(select(models.AppUser).where(
+                models.AppUser.id == link['account_id'], models.AppUser.user_id == link['user_id']
+            ).with_for_update())
+            if user is None:
+                raise HTTPException(409, '未找到主播关联的原登录账号')
 
     # Match the default hash scheme used by the app API's password login.
     user.password = pbkdf2_sha256.hash(new_password)

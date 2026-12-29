@@ -278,6 +278,16 @@ class OrderAdminTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(message.refresh_assets_on_delivery)
         self.assertFalse(message.is_delivered)
 
+    async def test_supplement_uses_existing_snapshot_not_a_newer_same_sku_revision(self):
+        await self.add_products(Product(package_name='test.package', sku='shared', type=1, diamonds=999))
+        async with self.sessions.begin() as db:
+            order = await db.get(PayOrder, 17)
+            order.product_snapshot = {'product_id': 55, 'diamonds': 70, 'reward_diamonds': 5,
+                                      'vip_days': 0, 'currency_price': 3.49}
+        response = await self.supplement()
+        self.assertEqual(response.status_code, 200, response.text)
+        await self.assert_order_and_wallet(1, 80, 85, [75])
+
     async def test_message_insert_failure_rolls_back_payment_and_grant(self):
         await self.add_products(Product(package_name='test.package', sku='shared', type=1, diamonds=100))
         duplicate = UUID(int=1)

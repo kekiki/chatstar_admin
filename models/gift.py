@@ -1,13 +1,14 @@
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, true
 from database import Base
 
 class Gift(Base):
     __tablename__ = "app_gifts"
     id = Column(Integer, primary_key=True)
-    gift_name = Column(String(100))
+    gift_name = Column(Text)
     gift_icon = Column(String(255))
     gift_price = Column(Integer)
     gift_animation = Column(String(255))
+    enabled = Column(Boolean, nullable=False, default=True, server_default=true())
 
 
 class GiftRecord(Base):

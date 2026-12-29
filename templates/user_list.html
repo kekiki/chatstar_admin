@@ -216,6 +216,10 @@
                             data-device-status="{{ item.device_status }}">编辑</button>
                         <button class="btn btn-sm btn-info change-password-btn ms-1"
                             data-user-id="{{ item.user_id }}">修改密码</button>
+                        {% if not linked_host_ids.get((item.id, item.user_id)) and not item.is_review and item.account_status not in (0, 1) %}
+                        <button type="button" class="btn btn-sm btn-outline-primary promote-anchor-btn ms-1"
+                            data-user-id="{{ item.user_id }}">切换为主播</button>
+                        {% endif %}
                     </td>
                 </tr>
                 {% endfor %}
@@ -290,34 +294,10 @@
     </div>
 </div>
 
-<!-- 修改密码弹窗 -->
-<div class="modal fade" id="changePasswordModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">修改密码</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <form id="changePasswordForm">
-                    <input type="hidden" name="user_id" id="changePasswordUserId">
-                    <div class="mb-3">
-                        <label>新密码</label>
-                        <input type="password" name="new_password" id="newPassword" class="form-control" required>
-                    </div>
-                </form>
-            </div>
-            <div class="modal-footer">
-                <button class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
-                <button class="btn btn-success" id="submitChangePassword">保存</button>
-            </div>
-        </div>
-    </div>
-</div>
+{% include '_change_password.html' %}
 
 <script>
     setupModalEnter('editUserModal', 'submitEditUser');
-    setupModalEnter('changePasswordModal', 'submitChangePassword');
 
     function toDatetimeLocal(timestamp) {
         if (!timestamp || timestamp <= 0) return "";
@@ -358,20 +338,16 @@
         }, { onSuccess: function () { bootstrap.Modal.getInstance(document.getElementById('editUserModal'))?.hide(); setTimeout(function () { location.reload(); }, 800); } });
     })
 
-    $(".change-password-btn").click(function () {
-        $("#changePasswordUserId").val($(this).attr("data-user-id"));
-        $("#newPassword").val("");
-        new bootstrap.Modal("#changePasswordModal").show();
-    })
-
-    $("#submitChangePassword").click(function () {
-        const form = $("#changePasswordForm");
-        const new_password = form.find("[name=new_password]").val();
-        if (!new_password) { showToast("请输入新密码", "warning"); return; }
-        apiRequest("/admin/api/change_password", "PUT", {
-            user_id: parseInt(form.find("[name=user_id]").val()),
-            new_password
-        }, { onSuccess: function () { bootstrap.Modal.getInstance(document.getElementById('changePasswordModal'))?.hide(); } });
-    })
+    $(".promote-anchor-btn").click(function () {
+        const button = $(this);
+        const userId = Number(button.attr("data-user-id"));
+        if (!window.confirm(`确认将用户 ${userId} 切换为真人主播？用户 ID、资料和余额不变，不会自动开通主播结算。`)) return;
+        button.prop("disabled", true);
+        apiRequest("/admin/api/promote_to_anchor", "POST", {
+            user_id: userId,
+            csrf: {{ promotion_csrf | tojson }}
+        }, {onSuccess: function () { location.reload(); }})
+            .finally(function () { button.prop("disabled", false); });
+    });
 </script>
 {% endblock %}

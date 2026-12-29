@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h3 mb-3">预约对账</h1>
+<p class="text-secondary">核对预付、退款、签到和主播收益。此页只读，不会修改余额；所有时间为北京时间。</p>
+<form method="get" class="row g-2 align-items-end mb-3">
+  <div class="col-md-6">
+    <label class="form-label" for="booking_id">预约编号</label>
+    <input class="form-control font-monospace" name="booking_id" id="booking_id"
+           required minlength="32" maxlength="32" pattern="[a-f0-9]{32}" value="{{ booking_id }}" spellcheck="false">
+  </div>
+  <div class="col-auto"><button type="submit" class="btn btn-primary">查询</button></div>
+</form>
+{% if error %}<div class="alert alert-warning" role="alert">{{ error }}</div>{% endif %}
+{% if booking %}
+  <h2 class="h5">预约详情 <span class="badge bg-secondary">{{ '测试单' if booking.sandbox else '正式单' }}</span></h2>
+  <div class="table-responsive mb-3"><table class="table table-bordered">
+    <tbody>
+      <tr><th scope="row">开场时间</th><td>{{ booking.starts_at }}</td><th scope="row">用户 / 主播 ID</th><td>{{ booking.guest_user_id or '—' }} / {{ booking.host_user_id or '—' }}</td></tr>
+      <tr><th scope="row">锁定报价</th><td>{{ booking.minute_price }} 钻/分钟 × {{ booking.minutes }} 分钟</td><th scope="row">结算时间</th><td>{{ booking.settled_at }}</td></tr>
+      <tr><th scope="row">结算结果</th><td colspan="3">{{ booking.reason }} <small class="text-secondary">({{ booking.resolution or booking.status }})</small></td></tr>
+      <tr><th scope="row">预付流水</th><td>#{{ booking.hold_transaction_id }}：{{ booking.hold_amount if booking.hold_amount is not none else '—' }} 钻</td><th scope="row">最终实扣</th><td>{{ (booking.charged_diamonds or 0) ~ ' 钻' if booking.status != 'reserved' else '待结算' }}</td></tr>
+      <tr><th scope="row">退款流水</th><td colspan="3">{% if booking.refund_transaction_id %}#{{ booking.refund_transaction_id }}：{{ booking.refund_amount }} 钻{% else %}—{% endif %}</td></tr>
+      <tr><th scope="row">用户连续签到 / 最后签到</th><td colspan="3">{{ booking.guest_wait_since }} / {{ booking.guest_seen_at }}</td></tr>
+      <tr><th scope="row">主播连续签到 / 最后签到</th><td colspan="3">{{ booking.host_wait_since }} / {{ booking.host_seen_at }}</td></tr>
+      <tr><th scope="row">RTC 会话</th><td colspan="3"><code>{{ booking.rtc_session_id or '—' }}</code>{% if booking.audit_id %} · 通话记录 #{{ booking.audit_id }} · {{ booking.end_reason or '尚未结束' }}{% endif %}</td></tr>
+      <tr><th scope="row">核验通话时长</th><td colspan="3">{{ booking.duration_seconds ~ ' 秒' if booking.duration_seconds is not none else '—' }}</td></tr>
+    </tbody>
+  </table></div>
+  <h2 class="h5">主播收益账本</h2>
+  {% if booking.earning_id %}
+    <p>收益流水 #{{ booking.earning_id }}：分成基数 {{ booking.earning_base }} 钻，实际计入比例 {{ booking.effective_share }}，
+       主播结算汇率 {{ booking.diamonds_per_usd }} 钻/USD，入账 USD {{ booking.earning_usd }}（{% if booking.guild_membership_id %}公会分账前{% else %}个人结算{% endif %}）。
+       {% if booking.reversal_id %}存在冲正流水 #{{ booking.reversal_id }}。{% endif %}</p>
+  {% else %}<p class="text-secondary">无主播收益流水。</p>{% endif %}
+{% endif %}
+{% endblock %}

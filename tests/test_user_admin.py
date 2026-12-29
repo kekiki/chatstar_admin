@@ -299,3 +299,77 @@ class AdminAnchorListTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('>下一页</a>', response.text)
         self.presence.assert_awaited_once_with([])
         self.assertEqual((await self.client.get('/admin/anchor?anchor_type=unknown')).status_code, 422)
+
+
+class AdminRoleChangesTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from routers.host_settlement import csrf_token
+
+        engine = create_async_engine('sqlite+aiosqlite://')
+        self.addAsyncCleanup(engine.dispose)
+        self.sessions = async_sessionmaker(engine)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            await conn.execute(text('''CREATE TABLE host_applications (
+                account_id INTEGER PRIMARY KEY, user_id INTEGER, host_account_id INTEGER, host_user_id INTEGER
+            )'''))
+            await conn.execute(text('''CREATE TABLE realtime_call_billing (
+                session_id VARCHAR PRIMARY KEY, caller_id INTEGER, callee_id INTEGER, finished BOOLEAN
+            )'''))
+            await conn.execute(text('INSERT INTO host_applications VALUES (2, 42, 3, 9001)'))
+            await conn.execute(text("INSERT INTO realtime_call_billing VALUES ('active', 43, 9001, FALSE)"))
+        async with self.sessions.begin() as db:
+            db.add_all([
+                AppUser(id=1, user_id=41, nickname='Original', balance=197, is_anchor=False, is_real=False),
+                AppUser(id=2, user_id=42, is_anchor=False),
+                AppUser(id=3, user_id=9001, is_anchor=True, is_real=True),
+                AppUser(id=4, user_id=43, is_anchor=False),
+                AppUser(id=5, user_id=44, is_anchor=False, is_review=True),
+                AppUser(id=6, user_id=9002, is_anchor=True, is_real=True),
+            ])
+
+        async def db_override():
+            async with self.sessions() as db:
+                yield db
+
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[get_db] = db_override
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver')
+        self.addAsyncCleanup(self.client.aclose)
+        token = create_access_token({'sub': 'test-admin'})
+        self.client.cookies.set('admin_token', token)
+        from types import SimpleNamespace
+        self.csrf = csrf_token(SimpleNamespace(cookies={'admin_token': token}))
+
+    async def test_promote_preserves_identity_and_assets_without_managed_settlement(self):
+        payload = {'user_id': 41, 'csrf': self.csrf}
+        path = '/admin/api/promote_to_anchor'
+        self.assertEqual((await self.client.post(path, json=payload | {'csrf': 'invalid'})).status_code, 403)
+        response = await self.client.post(path, json=payload)
+        self.assertEqual(response.json()['code'], 200, response.text)
+        self.assertEqual((await self.client.post(path, json=payload)).status_code, 409)
+        async with self.sessions() as db:
+            user = await db.get(AppUser, 1)
+            self.assertEqual((user.user_id, user.nickname, user.balance, user.is_anchor, user.is_real),
+                             (41, 'Original', 197, True, True))
+            self.assertEqual(await db.scalar(text('SELECT COUNT(*) FROM host_applications WHERE account_id=1')), 0)
+
+    async def test_promote_blocks_existing_binding_active_call_and_review_accounts(self):
+        for uid in (42, 43, 44):
+            response = await self.client.post('/admin/api/promote_to_anchor', json={'user_id': uid, 'csrf': self.csrf})
+            self.assertEqual(response.status_code, 409, response.text)
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(text('SELECT COUNT(*) FROM app_users WHERE is_anchor=TRUE')), 2)
+
+    async def test_password_action_targets_real_login_account_for_linked_anchor(self):
+        for uid, password in ((9001, 'linked-new-password'), (9002, 'direct-new-password')):
+            response = await self.client.put('/admin/api/change_password', json={'user_id': uid, 'new_password': password})
+            self.assertEqual(response.json()['code'], 200, response.text)
+            self.assertNotIn(password, response.text)
+        passwords = CryptContext(schemes=['pbkdf2_sha256'])
+        async with self.sessions() as db:
+            owner, linked_anchor, direct_anchor = [await db.get(AppUser, i) for i in (2, 3, 6)]
+            self.assertIsNone(linked_anchor.password)
+            self.assertTrue(passwords.verify('linked-new-password', owner.password))
+            self.assertTrue(passwords.verify('direct-new-password', direct_anchor.password))

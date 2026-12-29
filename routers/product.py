@@ -1,10 +1,12 @@
+import re
+import time
 from typing import Annotated
 
-from fastapi import APIRouter, Request, Depends, Query, Body
+from fastapi import APIRouter, Request, Depends, Query, Body, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import Field
-from sqlalchemy import select, or_, cast, String
+from sqlalchemy import select, or_, cast, String, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from tools import get_page_params, paginate_query
@@ -21,6 +23,51 @@ def channel_rewards_error(rewards: dict[str, int] | None) -> str | None:
         return None
     if rewards.keys() - EXTERNAL_CHANNEL_LABELS.keys():
         return "奖励钻石包含无效的第三方支付渠道"
+
+
+def normalize_product_version(value: str) -> str:
+    version = value.strip()
+    if not version:
+        return '0'
+    if len(version) > 32 or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,3}', version):
+        raise HTTPException(422, '版本格式不正确，请填写 2.1.0 或留空')
+    parts = [int(part) for part in version.split('.')]
+    return '.'.join(map(str, parts)) if any(parts) else '0'
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    parts = tuple(int(part) for part in version.split('.'))
+    return parts + (0,) * (4 - len(parts))
+
+
+def check_product_version_range(start: str, end: str):
+    if end != '0' and version_key(end) <= version_key(start):
+        raise HTTPException(422, '结束版本必须大于起始版本')
+
+
+async def lock_product_writes(db: AsyncSession):
+    # Admin writes are infrequent. Serialize validation and writes so concurrent
+    # saves cannot both pass the overlap check. Catalog reads remain unlocked.
+    dialect = db.get_bind().dialect.name
+    if dialect == 'postgresql':
+        await db.execute(text('LOCK TABLE app_products IN SHARE ROW EXCLUSIVE MODE'))
+    elif dialect == 'sqlite':
+        await db.execute(text('UPDATE app_products SET id = id WHERE 1 = 0'))
+
+
+async def check_version_overlap(db: AsyncSession, package_name: str, sku: str, type_: int,
+                                start: str, end: str, exclude_id: int | None = None):
+    query = select(models.Product.id, models.Product.start_version, models.Product.end_version).where(
+        models.Product.package_name == package_name, models.Product.sku == sku, models.Product.type == type_,
+    )
+    if exclude_id is not None:
+        query = query.where(models.Product.id != exclude_id)
+    for product_id, other_start, other_end in (await db.execute(query)).all():
+        if (end == '0' or version_key(other_start) < version_key(end)) and (
+            other_end == '0' or version_key(start) < version_key(other_end)
+        ):
+            raise HTTPException(409, f'版本范围与同 SKU、同类型商品 #{product_id} 重叠，请调整起始或结束版本')
+
 
 @router.get("/admin/product", response_class=HTMLResponse)
 async def product_list(
@@ -76,6 +123,9 @@ async def add_product(
     call_card_num: int = Body(0),
     match_card_num: int = Body(0),
     chat_card_num: int = Body(0),
+    enabled: bool = Body(True),
+    start_version: str = Body("0"),
+    end_version: str = Body("0"),
     db: AsyncSession = Depends(get_db),
     _user=Depends(lambda: None)
 ):
@@ -89,6 +139,11 @@ async def add_product(
     if error := channel_rewards_error(channel_rewards):
         return {"code": 400, "msg": error}
     
+    min_version = normalize_product_version(start_version)
+    max_version = normalize_product_version(end_version)
+    check_product_version_range(min_version, max_version)
+    await lock_product_writes(db)
+    await check_version_overlap(db, package_name, sku, type, min_version, max_version)
     new_product = models.Product(
         package_name=package_name,
         sku=sku,
@@ -102,7 +157,11 @@ async def add_product(
         currency_price=currency_price,
         call_card_num=call_card_num,
         match_card_num=match_card_num,
-        chat_card_num=chat_card_num
+        chat_card_num=chat_card_num,
+        enabled=enabled,
+        start_version=min_version,
+        end_version=max_version,
+        catalog_created_at=int(time.time()),
     )
     db.add(new_product)
     await db.commit()
@@ -124,7 +183,10 @@ async def add_product(
             "currency_price": new_product.currency_price,
             "call_card_num": new_product.call_card_num,
             "match_card_num": new_product.match_card_num,
-            "chat_card_num": new_product.chat_card_num
+            "chat_card_num": new_product.chat_card_num,
+            "enabled": new_product.enabled,
+            "start_version": new_product.start_version,
+            "end_version": new_product.end_version,
         }
     }
 
@@ -134,22 +196,26 @@ async def update_product(
     id: int = Body(...),
     package_name: str = Body(""),
     sku: str = Body(""),
-    diamonds: int = Body(0),
-    vip_days: int = Body(0),
-    reward_diamonds: int = Body(0),
+    diamonds: int | None = Body(None),
+    vip_days: int | None = Body(None),
+    reward_diamonds: int | None = Body(None),
     channel_rewards: dict[str, ChannelReward] | None = Body(None),
-    type: int = Body(0),
-    discount: int = Body(100),
-    currency_code: str = Body("USD"),
-    currency_price: float = Body(0),
-    call_card_num: int = Body(0),
-    match_card_num: int = Body(0),
-    chat_card_num: int = Body(0),
+    type: int | None = Body(None),
+    discount: int | None = Body(None),
+    currency_code: str | None = Body(None),
+    currency_price: float | None = Body(None),
+    call_card_num: int | None = Body(None),
+    match_card_num: int | None = Body(None),
+    chat_card_num: int | None = Body(None),
+    enabled: bool | None = Body(None),
+    start_version: str | None = Body(None),
+    end_version: str | None = Body(None),
     db: AsyncSession = Depends(get_db),
     _user=Depends(lambda: None)
 ):
     from routers.auth import require_login
     _user = require_login(request, db)
+    await lock_product_writes(db)
     stmt = select(models.Product).where(models.Product.id == id)
     result = await db.execute(stmt)
     product = result.scalar_one_or_none()
@@ -158,6 +224,14 @@ async def update_product(
     if error := channel_rewards_error(channel_rewards):
         return {"code": 400, "msg": error}
     
+    min_version = normalize_product_version(start_version) if start_version is not None else product.start_version
+    max_version = normalize_product_version(end_version) if end_version is not None else product.end_version
+    check_product_version_range(min_version, max_version)
+    target = (package_name or product.package_name, sku or product.sku, product.type if type is None else type)
+    if (*target, version_key(min_version), version_key(max_version)) != (
+        product.package_name, product.sku, product.type, version_key(product.start_version), version_key(product.end_version)
+    ):
+        await check_version_overlap(db, *target, min_version, max_version, exclude_id=product.id)
     if package_name:
         product.package_name = package_name
     if sku:
@@ -185,6 +259,13 @@ async def update_product(
     if chat_card_num is not None:
         product.chat_card_num = chat_card_num
     
+    if enabled is not None:
+        product.enabled = enabled
+    if start_version is not None:
+        product.start_version = min_version
+    if end_version is not None:
+        product.end_version = max_version
+
     await db.commit()
     await db.refresh(product)
     return {
@@ -204,7 +285,10 @@ async def update_product(
             "currency_price": product.currency_price,
             "call_card_num": product.call_card_num,
             "match_card_num": product.match_card_num,
-            "chat_card_num": product.chat_card_num
+            "chat_card_num": product.chat_card_num,
+            "enabled": product.enabled,
+            "start_version": product.start_version,
+            "end_version": product.end_version,
         }
     }
 

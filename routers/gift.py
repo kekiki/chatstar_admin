@@ -10,6 +10,7 @@ import os
 import tempfile
 from r2_client import R2Client
 from image_utils import compress_image
+from localized_text import GIFT_NAME_LIMIT, LANGUAGE_ORDER, normalize_localized_text
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
@@ -42,7 +43,9 @@ async def gift_list(
         "request": request,
         "active_menu": "gift",
         "page_data": page_data,
-        "keyword": keyword
+        "keyword": keyword,
+        "language_order": LANGUAGE_ORDER,
+        "gift_name_limit": GIFT_NAME_LIMIT,
     })
 
 @router.post("/admin/api/upload_gift_icon")
@@ -134,6 +137,7 @@ async def add_gift(
     gift_icon: str = Body(""),
     gift_price: int = Body(0),
     gift_animation: str = Body(""),
+    enabled: bool = Body(True),
     db: AsyncSession = Depends(get_db),
     _user=Depends(lambda: None)
 ):
@@ -146,10 +150,11 @@ async def add_gift(
         return {"code": 400, "msg": "请上传礼物图标"}
     
     new_gift = models.Gift(
-        gift_name=gift_name,
+        gift_name=normalize_localized_text(gift_name, "礼物名称", GIFT_NAME_LIMIT),
         gift_icon=gift_icon,
         gift_price=gift_price,
-        gift_animation=gift_animation
+        gift_animation=gift_animation,
+        enabled=enabled,
     )
     db.add(new_gift)
     await db.commit()
@@ -162,7 +167,8 @@ async def add_gift(
             "gift_name": new_gift.gift_name,
             "gift_icon": new_gift.gift_icon,
             "gift_price": new_gift.gift_price,
-            "gift_animation": new_gift.gift_animation
+            "gift_animation": new_gift.gift_animation,
+            "enabled": new_gift.enabled,
         }
     }
 
@@ -172,8 +178,9 @@ async def update_gift(
     id: int = Body(...),
     gift_name: str = Body(""),
     gift_icon: str = Body(""),
-    gift_price: int = Body(0),
+    gift_price: int | None = Body(None),
     gift_animation: str = Body(""),
+    enabled: bool | None = Body(None),
     db: AsyncSession = Depends(get_db),
     _user=Depends(lambda: None)
 ):
@@ -186,7 +193,7 @@ async def update_gift(
         return {"code": 404, "msg": "礼物不存在"}
     
     if gift_name:
-        gift.gift_name = gift_name
+        gift.gift_name = normalize_localized_text(gift_name, "礼物名称", GIFT_NAME_LIMIT)
     if gift_icon:
         gift.gift_icon = gift_icon
     if gift_price is not None:
@@ -194,6 +201,9 @@ async def update_gift(
     if gift_animation:
         gift.gift_animation = gift_animation
     
+    if enabled is not None:
+        gift.enabled = enabled
+
     await db.commit()
     await db.refresh(gift)
     return {
@@ -204,7 +214,8 @@ async def update_gift(
             "gift_name": gift.gift_name,
             "gift_icon": gift.gift_icon,
             "gift_price": gift.gift_price,
-            "gift_animation": gift.gift_animation
+            "gift_animation": gift.gift_animation,
+            "enabled": gift.enabled,
         }
     }
 

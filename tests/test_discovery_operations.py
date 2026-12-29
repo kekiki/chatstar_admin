@@ -5,7 +5,6 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -21,7 +20,6 @@ with patch.dict(os.environ, {
 
 PAGE = '/admin/discovery_operations'
 SCHEDULE = '/admin/booking_schedule'
-SLOT = '3' * 32
 PACKAGE = 'com.chatstar.kekiki'
 
 
@@ -82,19 +80,19 @@ class DiscoveryOperationsAdminTest(unittest.IsolatedAsyncioTestCase):
         page = await self.client.get(result.headers['location'])
         self.assertIn('ChatstarOfficial', page.text)
         self.assertNotIn('nilingqi623@gmail.com', page.text)
-        self.assertIn('没有班次', page.text)
+        self.assertIn('合作联系方式', page.text)
         async with self.sessions() as db:
             row = await db.scalar(select(AppConfig))
             self.assertEqual(row.package_name, PACKAGE)
             self.assertEqual(row.key, 'discovery_operations_v2')
-            self.assertEqual(json.loads(row.value), {'booking_enabled': True, 'recruitment_enabled': True,
+            self.assertEqual(json.loads(row.value), {'recruitment_enabled': True,
                 'contacts': [{'kind': 'telegram', 'value': 'ChatstarOfficial', 'enabled': True},
                              {'kind': 'email', 'value': 'host@example.test', 'enabled': False}]})
         self.assertEqual((await self.client.post(PAGE, data=form)).status_code, 303)
         async with self.sessions() as db:
             rows = (await db.scalars(select(AppConfig))).all()
             self.assertEqual(len(rows), 1)
-            self.assertEqual(json.loads(rows[0].value), {'booking_enabled': False, 'recruitment_enabled': False, 'contacts': []})
+            self.assertEqual(json.loads(rows[0].value), {'recruitment_enabled': False, 'contacts': []})
         other = await self.client.get(PAGE, params={'package_name': 'test.other'})
         self.assertNotIn('nilingqi623@gmail.com', other.text)
 
@@ -148,47 +146,26 @@ class DiscoveryOperationsAdminTest(unittest.IsolatedAsyncioTestCase):
             ])})
             self.assertEqual(result.status_code, 422, result.text)
 
-    async def test_schedule_requires_login_and_protects_writes(self):
-        self.assertEqual((await self.client.get(SCHEDULE)).status_code, 302)
-        form = await self.form()
-        with patch('routers.booking_schedule.schedule_request') as call:
-            request = {'package': PACKAGE, 'user_id': 51, 'batch': '2027-01-02T13:30+08:00,5'}
-            result = await self.client.post(SCHEDULE, data={**request, 'csrf_token': 'bad'})
-            self.assertEqual(result.status_code, 403)
-            result = await self.client.post(SCHEDULE, data={**request, 'package': 'unknown', 'csrf_token': form['csrf_token']})
-            self.assertEqual(result.status_code, 404)
-            result = await self.client.post(SCHEDULE, data={**request, 'batch': '2027-01-02T13:30,5',
-                                                        'csrf_token': form['csrf_token']})
-            self.assertEqual(result.status_code, 422)
-            call.assert_not_called()
-
-    async def test_schedule_lists_sources_and_sends_batch_and_close_to_api(self):
+    async def test_old_booking_admin_routes_are_removed(self):
         await self.form()
-        payload = {'host_name': 'Luna', 'call_price': 3600, 'slots': [
-            {'id': SLOT, 'source': 'host', 'status': 'open', 'starts_at': '2027-01-02T13:30+00:00', 'minutes': 5},
-            {'id': '4' * 32, 'source': 'admin', 'status': 'reserved', 'starts_at': '2027-01-02T14:30+00:00', 'minutes': 10},
-        ]}
-        with patch('routers.booking_schedule.schedule_request', return_value=payload) as call:
-            result = await self.client.get(SCHEDULE, params={'package': PACKAGE, 'user_id': 51})
-            self.assertEqual(result.status_code, 200, result.text)
-            self.assertIn('Luna', result.text)
-            self.assertIn('主播发布', result.text)
-            self.assertIn('后台录入', result.text)
-            self.assertNotIn(f"/{'4' * 32}/close", result.text)
-            csrf = re.search(r'name="csrf_token" value="([a-f0-9]+)"', result.text).group(1)
-            form = {'package': PACKAGE, 'user_id': 51, 'csrf_token': csrf}
-            batch = '2027-01-02T13:30+08:00,3\n2027-01-02T13:35+08:00,5'
-            result = await self.client.post(SCHEDULE, data={**form, 'batch': batch})
-            self.assertEqual(result.status_code, 303, result.text)
-            call.assert_awaited_with('POST', PACKAGE, 51, payload={'slots': [
-                {'starts_at': '2027-01-02T13:30+08:00', 'minutes': 3},
-                {'starts_at': '2027-01-02T13:35+08:00', 'minutes': 5},
-            ]})
-            result = await self.client.post(f'{SCHEDULE}/{SLOT}/close', data=form)
-            self.assertEqual(result.status_code, 303, result.text)
-            call.assert_awaited_with('DELETE', PACKAGE, 51, slot_id=SLOT)
-            call.side_effect = HTTPException(409, '时段冲突')
-            result = await self.client.post(SCHEDULE, data={**form, 'batch': batch})
-            self.assertEqual(result.status_code, 409)
-            self.assertIn('时段冲突', result.text)
-            self.assertIn(batch, result.text)
+        page = await self.client.get(PAGE)
+        self.assertNotIn('旧版预约', page.text)
+        self.assertNotIn(SCHEDULE, page.text)
+        self.assertIn('/admin/booking_records', page.text)
+        self.assertEqual((await self.client.get(SCHEDULE)).status_code, 404)
+        self.assertEqual((await self.client.post(SCHEDULE)).status_code, 404)
+        self.assertEqual((await self.client.post(f'{SCHEDULE}/{"3" * 32}/close')).status_code, 404)
+
+    async def test_banner_accepts_eleven_languages_longer_than_old_limit(self):
+        form = await self.form()
+        title = '|'.join(['Long announcement for this language ' + str(index) for index in range(10)] + ['中文标题'])
+        banner = {'title': title, 'background_url': 'https://cdn.example/banner.webp',
+                  'link_url': 'https://example.test', 'enabled': True}
+        result = await self.client.post(PAGE, data={**form, 'banners_json': json.dumps([banner])})
+        self.assertEqual(result.status_code, 303, result.text)
+        async with self.sessions() as db:
+            row = await db.scalar(select(AppConfig))
+            self.assertEqual(json.loads(row.value)['banners'][0]['title'], title)
+        for invalid in ('English|中文', ('x' * 121) + '|' * 10, '|' * 10):
+            result = await self.client.post(PAGE, data={**form, 'banners_json': json.dumps([banner | {'title': invalid}])})
+            self.assertEqual(result.status_code, 422, result.text)

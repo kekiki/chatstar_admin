@@ -10,6 +10,19 @@
     <div class="form-text">按商品、渠道分别配置，留空为 0，不叠加 Google Play 奖励。</div>
 </div>
 {% endmacro %}
+{% from '_catalog_settings.html' import catalog_settings_fields, catalog_status_cell %}
+{% macro product_version_fields(prefix) %}
+<div class="mb-3">
+    <label for="{{ prefix }}StartVersion">起始版本</label>
+    <input class="form-control" name="start_version" id="{{ prefix }}StartVersion" maxlength="32" placeholder="不限版本" autocomplete="off">
+    <div class="form-text">从该版本起显示并允许购买。留空或填 0 表示不限制最低版本。</div>
+</div>
+<div class="mb-3">
+    <label for="{{ prefix }}EndVersion">结束版本（不含）</label>
+    <input class="form-control" name="end_version" id="{{ prefix }}EndVersion" maxlength="32" placeholder="不限版本" autocomplete="off">
+    <div class="form-text">从该版本起隐藏。留空或填 0 表示没有上限。同一应用、同一类型下可共用 SKU，版本范围不能重叠。切换时将旧商品的结束版本与新商品的起始版本填为同一个值。</div>
+</div>
+{% endmacro %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h2>商品配置列表</h2>
@@ -67,6 +80,9 @@
                     <th>通话卡</th>
                     <th>匹配卡</th>
                     <th>聊天卡</th>
+                    <th>状态</th>
+                    <th>起始版本</th>
+                    <th>结束版本（不含）</th>
                     <th>操作</th>
                 </tr>
             </thead>
@@ -109,9 +125,15 @@
                     <td class="small-cell">{{ item.call_card_num or 0 }}</td>
                     <td class="small-cell">{{ item.match_card_num or 0 }}</td>
                     <td class="small-cell">{{ item.chat_card_num or 0 }}</td>
+                    {{ catalog_status_cell(item) }}
+                    <td>{{ item.start_version if item.start_version and item.start_version != '0' else '不限' }}</td>
+                    <td>{{ item.end_version if item.end_version and item.end_version != '0' else '不限' }}</td>
                     <td>
                         <button class="btn btn-sm btn-warning edit-product-btn"
                                 data-id="{{ item.id }}"
+                                data-enabled="{{ 'true' if item.enabled else 'false' }}"
+                                data-start-version="{{ item.start_version or '0' }}"
+                                data-end-version="{{ item.end_version or '0' }}"
                                 data-package-name="{{ item.package_name or '' }}"
                                 data-sku="{{ item.sku or '' }}"
                                 data-diamonds="{{ item.diamonds or 0 }}"
@@ -204,6 +226,8 @@
                         <label>聊天卡数量</label>
                         <input type="number" name="chat_card_num" id="addChatCardNum" class="form-control" value="0">
                     </div>
+                    {{ catalog_settings_fields('addProduct') }}
+                    {{ product_version_fields('addProduct') }}
                 </form>
             </div>
             <div class="modal-footer">
@@ -283,6 +307,8 @@
                         <label>聊天卡数量</label>
                         <input type="number" name="chat_card_num" id="editChatCardNum" class="form-control" value="0">
                     </div>
+                    {{ catalog_settings_fields('editProduct') }}
+                    {{ product_version_fields('editProduct') }}
                 </form>
             </div>
             <div class="modal-footer">
@@ -317,6 +343,9 @@ $(".edit-product-btn").click(function(){
     $("#editCallCardNum").val(btn.attr("data-call-card-num"));
     $("#editMatchCardNum").val(btn.attr("data-match-card-num"));
     $("#editChatCardNum").val(btn.attr("data-chat-card-num"));
+    $("#editProductEnabled").prop("checked", btn.attr("data-enabled") === "true");
+    $("#editProductStartVersion").val(btn.attr("data-start-version"));
+    $("#editProductEndVersion").val(btn.attr("data-end-version"));
     new bootstrap.Modal("#editProductModal").show();
 })
 
@@ -333,6 +362,9 @@ function getProductFormValues(form) {
         vip_days: parseInt(form.find("[name=vip_days]").val()) || 0,
         reward_diamonds: parseInt(form.find("[name=reward_diamonds]").val()) || 0,
         channel_rewards: channelRewards,
+        enabled: form.find("[name=enabled]").prop("checked"),
+        start_version: form.find("[name=start_version]").val(),
+        end_version: form.find("[name=end_version]").val(),
         type: parseInt(form.find("[name=type]").val()) || 0,
         discount: parseInt(form.find("[name=discount]").val()) || 100,
         currency_code: form.find("[name=currency_code]").val(),

@@ -11,10 +11,6 @@
     <button class="btn btn-outline-secondary" type="submit">查看</button>
 </form>
 {% if selected %}
-<div class="d-flex gap-3 mb-3">
-    <a href="/admin/booking_schedule?package={{ selected | urlencode }}">管理主播预约排班</a>
-    <span class="text-muted">Banner 只负责展示和跳转，预约排班仍在这里管理</span>
-</div>
 <form method="post" action="/admin/discovery_operations" class="card card-body" id="banner-form">
     <input type="hidden" name="package_name" value="{{ selected }}">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
@@ -32,15 +28,16 @@
         {% endfor %}
     </datalist>
     <p class="form-text">App 路由仅在支持的客户端版本中生效，请将开始版本设为该功能的上线版本。</p>
+    <p class="form-text mb-2"><strong>多语言标题：</strong>按以下顺序用半角 <code>|</code> 分隔 11 项，每种语言最多 {{ title_limit }} 个字符。可填单语言；缺少某种译文时保留空位，客户端会优先回退到英语。<br>{{ language_order }}</p>
     <div id="banner-list"></div>
     <div id="empty-hint" class="text-muted border rounded p-3 mb-3">暂无 Banner，保存后发现页不显示运营位。</div>
     <button class="btn btn-primary align-self-start" type="submit">保存 Banner 配置</button>
 </form>
 
 <details class="mt-3">
-    <summary class="text-muted">旧版预约/合作配置兼容（新 Banner 配置优先）</summary>
+    <summary class="text-muted">合作联系方式</summary>
     <div class="card card-body mt-2 text-muted">
-        <p>旧版配置仅用于兼容已经打开的后台页面；一旦保存上方 Banner 配置，旧版卡片不会再投放。没有班次时，旧版预约卡也不会显示。</p>
+        <p>跳转到主播与公会合作页的 Banner 使用以下联系方式。</p>
         {% for kind in contact_order %}
         {% set label, pattern, placeholder = channels[kind] %}
         {% set contact = contacts.get(kind, {}) %}
@@ -89,7 +86,7 @@
                 </div>
                 <div class="col-md-8">
                     <label class="form-label">标题</label>
-                    <input class="form-control banner-title" maxlength="120" required value="${esc(data.title)}">
+                    <textarea class="form-control banner-title" rows="3" required>${esc(data.title)}</textarea>
                     <label class="form-label mt-3">跳转目标</label>
                     <input class="form-control link-url" list="banner-routes" maxlength="8192" required placeholder="https://... 或 /discovery/booking" value="${esc(data.link_url)}">
                 </div>

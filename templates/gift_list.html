@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_pagination.html" import render_pagination %}
+{% from '_catalog_settings.html' import catalog_settings_fields, catalog_status_cell %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h2>礼物配置列表</h2>
@@ -49,6 +50,7 @@
                     <th>礼物图标</th>
                     <th>礼物价格</th>
                     <th>礼物动画</th>
+                    <th>状态</th>
                     <th>操作</th>
                 </tr>
             </thead>
@@ -72,9 +74,11 @@
                         -
                         {% endif %}
                     </td>
+                    {{ catalog_status_cell(item) }}
                     <td>
                         <button class="btn btn-sm btn-warning edit-gift-btn"
                                 data-id="{{ item.id }}"
+                                data-enabled="{{ 'true' if item.enabled else 'false' }}"
                                 data-gift-name="{{ item.gift_name or '' }}"
                                 data-gift-icon="{{ item.gift_icon or '' }}"
                                 data-gift-price="{{ item.gift_price or 0 }}"
@@ -101,8 +105,9 @@
             <div class="modal-body">
                 <form id="addGiftForm">
                     <div class="mb-3">
-                        <label>礼物名称</label>
-                        <input type="text" name="gift_name" id="addGiftName" class="form-control" required>
+                        <label for="addGiftName">礼物名称</label>
+                        <textarea name="gift_name" id="addGiftName" class="form-control" rows="3" required></textarea>
+                        <div class="form-text">可填单语言，或用半角 <code>|</code> 依次分隔 11 项，每项最多 {{ gift_name_limit }} 个字符。缺译保留空位。<br>{{ language_order }}</div>
                     </div>
                     <div class="mb-3">
                         <label>礼物图标 *</label>
@@ -120,6 +125,7 @@
                         <input type="hidden" name="gift_animation" id="addGiftAnimation">
                         <div id="addGiftAnimationPreview" class="mt-2"></div>
                     </div>
+                    {{ catalog_settings_fields('addGift') }}
                 </form>
             </div>
             <div class="modal-footer">
@@ -142,8 +148,9 @@
                 <form id="editGiftForm">
                     <input type="hidden" name="id" id="editGiftId">
                     <div class="mb-3">
-                        <label>礼物名称</label>
-                        <input type="text" name="gift_name" id="editGiftName" class="form-control" required>
+                        <label for="editGiftName">礼物名称</label>
+                        <textarea name="gift_name" id="editGiftName" class="form-control" rows="3" required></textarea>
+                        <div class="form-text">可填单语言，或用半角 <code>|</code> 依次分隔 11 项，每项最多 {{ gift_name_limit }} 个字符。缺译保留空位。<br>{{ language_order }}</div>
                     </div>
                     <div class="mb-3">
                         <label>礼物图标 *</label>
@@ -161,6 +168,7 @@
                         <input type="hidden" name="gift_animation" id="editGiftAnimation">
                         <div id="editGiftAnimationPreview" class="mt-2"></div>
                     </div>
+                    {{ catalog_settings_fields('editGift') }}
                 </form>
             </div>
             <div class="modal-footer">
@@ -192,6 +200,7 @@ $(".edit-gift-btn").click(function(){
     } else {
         $("#editGiftAnimationPreview").html('');
     }
+    $("#editGiftEnabled").prop("checked", btn.attr("data-enabled") === "true");
     new bootstrap.Modal("#editGiftModal").show();
 })
 
@@ -242,7 +251,8 @@ $("#submitEditGift").click(function(){
         id: parseInt(form.find("[name=id]").val()),
         gift_name, gift_icon: form.find("[name=gift_icon]").val(),
         gift_price: parseInt(form.find("[name=gift_price]").val()) || 0,
-        gift_animation: form.find("[name=gift_animation]").val()
+        gift_animation: form.find("[name=gift_animation]").val(),
+        enabled: form.find("[name=enabled]").prop("checked")
     }, {onSuccess: function(){ bootstrap.Modal.getInstance(document.getElementById('editGiftModal'))?.hide(); setTimeout(function(){ location.reload(); }, 800); }});
 })
 
@@ -253,7 +263,8 @@ $("#submitAddGift").click(function(){
     apiRequest("/admin/api/add_gift", "POST", {
         gift_name, gift_icon: form.find("[name=gift_icon]").val(),
         gift_price: parseInt(form.find("[name=gift_price]").val()) || 0,
-        gift_animation: form.find("[name=gift_animation]").val()
+        gift_animation: form.find("[name=gift_animation]").val(),
+        enabled: form.find("[name=enabled]").prop("checked")
     }, {onSuccess: function(){ bootstrap.Modal.getInstance(document.getElementById('addGiftModal'))?.hide(); setTimeout(function(){ location.reload(); }, 800); }});
 })
 

@@ -117,6 +117,7 @@
                                 data-is_review="{{ item.is_review }}">
                             编辑
                         </button>
+                        <button type="button" class="btn btn-sm btn-info change-password-btn" data-user-id="{{ item.user_id }}">修改密码</button>
                         <button type="button" class="btn btn-sm btn-danger delete-anchor-btn" data-user_id="{{ item.user_id }}">删除</button>
                     </td>
                 </tr>
@@ -279,6 +280,8 @@
         </div>
     </div>
 </div>
+
+{% include '_change_password.html' %}
 
 <script>
 setupModalEnter('addAnchorModal', 'submitAddAnchor');

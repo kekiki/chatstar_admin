@@ -8,6 +8,7 @@
 !database.py
 !image_utils.py
 !login_guard.py
+!localized_text.py
 !main.py
 !media_playback.py
 !presence_client.py

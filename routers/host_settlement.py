@@ -283,7 +283,7 @@ async def activate_host_account(db, account_id, user_id):
         WHERE finished = FALSE AND (caller_id = :uid OR callee_id = :uid) LIMIT 1''', uid=user_id):
         raise HTTPException(409, '用户有未结束的通话，请在通话结束后再开通')
     await db.execute(text('''UPDATE app_users SET is_anchor = TRUE, is_real = TRUE,
-        call_price = CASE WHEN call_price BETWEEN 1000 AND 100000 THEN call_price ELSE 3600 END
+        call_price = CASE WHEN call_price BETWEEN 1000 AND 100000 THEN call_price ELSE 2400 END
         WHERE id = :id AND user_id = :uid'''), {'id': account_id, 'uid': user_id})
 
 

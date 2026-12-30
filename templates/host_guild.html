@@ -39,10 +39,19 @@
             <input class="form-control mb-2" id="member-languages" name="languages" maxlength="120" required>
           </fieldset>
           <label class="form-label" for="member-mode">结算模式</label>
-          <select class="form-select mb-2" id="member-mode" name="mode"><option value="guild_collect">公会统收</option><option value="platform_split">平台分账</option></select>
-          <fieldset class="mb-2" id="member-split-fields" hidden disabled>
+          <select class="form-select mb-2" id="member-mode" name="mode">
+            {% if commission_ready %}<option value="independent_commission">公会独立佣金（不扣主播收益）</option>
+            {% else %}<option value="guild_collect">公会统收</option><option value="platform_split">平台分账</option>{% endif %}
+          </select>
+          <fieldset class="mb-2" id="member-split-fields"{% if not commission_ready %} hidden disabled{% endif %}>
+            {% if commission_ready %}
+            <label class="form-label" for="member-share">公会佣金比例（%）</label>
+            <input class="form-control" id="member-share" name="guild_commission_percent" value="10" inputmode="decimal" maxlength="6" required>
+            <p class="form-text mb-2">以主播已入账的通话和礼物收益为基数，平台另付，不扣主播收益。签到、主播在线时长等任务奖励不计佣。</p>
+            {% else %}
             <label class="form-label" for="member-share">主播分账比例（%）</label>
             <input class="form-control mb-2" id="member-share" name="host_share_percent" inputmode="decimal" maxlength="6" required>
+            {% endif %}
             <label class="form-label" for="member-paypal">主播 PayPal</label>
             <input class="form-control mb-2" id="member-paypal" name="host_paypal" type="email" maxlength="254" required>
             <label class="form-check"><input class="form-check-input" type="checkbox" name="host_paypal_verified" value="true" required> 已核验主播 PayPal</label>
@@ -70,7 +79,7 @@
     </div>
     <div class="col-lg-8">
       <div class="card"><div class="card-body"><h5>生效合同</h5><div class="table-responsive"><table class="table table-sm"><thead><tr><th>公会</th><th>主播</th><th>模式</th><th>签署凭证</th><th>开始时间</th><th></th></tr></thead><tbody>
-      {% for m in members %}<tr><td>{{ m.guild_name }}</td><td>{{ m.nickname }}<br><small>{{ m.host_user_id }}</small></td><td>{{ '公会统收' if m.mode == 'guild_collect' else '平台分账（' ~ (m.host_bps / 100) ~ '% 给主播）' }}</td><td>{{ m.contract_reference }}</td><td>{{ m.started_at }}</td><td>{% if not m.ended_at %}<form method="post" action="{{ url }}/members/{{ m.id }}/end"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirmed" value="true"><button class="btn btn-sm btn-outline-danger">结束合同</button></form>{% else %}已结束{% endif %}</td></tr>{% else %}<tr><td colspan="6">暂无合同</td></tr>{% endfor %}
+      {% for m in members %}<tr><td>{{ m.guild_name }}</td><td>{{ m.nickname }}<br><small>{{ m.host_user_id }}</small></td><td>{% if commission_ready and m.guild_commission_bps is not none %}独立佣金（{{ m.guild_commission_bps / 100 }}%）{% elif m.mode == 'guild_collect' %}公会统收（旧合同）{% else %}平台分账（旧合同，{{ m.host_bps / 100 }}% 给主播）{% endif %}</td><td>{{ m.contract_reference }}</td><td>{{ m.started_at }}</td><td>{% if not m.ended_at %}<form method="post" action="{{ url }}/members/{{ m.id }}/end"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirmed" value="true"><button class="btn btn-sm btn-outline-danger">结束合同</button></form>{% else %}已结束{% endif %}</td></tr>{% else %}<tr><td colspan="6">暂无合同</td></tr>{% endfor %}
       </tbody></table></div></div></div>
       <div class="card mt-3"><div class="card-body"><h5>公会/分账账单</h5><div class="table-responsive"><table class="table table-sm"><thead><tr><th>收款方</th><th>月份</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody>
       {% for b in bills %}<tr><td>{{ b.guild_name or ('主播 ' ~ b.host_uid) }}</td><td>{{ b.month }}</td><td>${{ '%.2f'|format(b.gross_cents / 100) }}</td><td>{{ b.status }}</td><td><a href="{{ url }}/statements/{{ b.id }}.csv">明细</a>
@@ -90,9 +99,9 @@
 
       function syncFields() {
         const isNew = onboarding.value === 'new';
-        const isSplit = mode.value === 'platform_split';
+        const needsHostPayPal = mode.value !== 'guild_collect';
         newFields.hidden = newFields.disabled = !isNew;
-        splitFields.hidden = splitFields.disabled = !isSplit;
+        splitFields.hidden = splitFields.disabled = !needsHostPayPal;
         userIdLabel.textContent = isNew ? '普通用户 user_id' : '主播 user_id';
         userIdHelp.textContent = isNew
           ? '填写现有普通用户的 ID；开通后原账号变为主播，用户 ID 不变。'

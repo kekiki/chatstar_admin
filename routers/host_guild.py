@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 
 from routers.host_settlement import (Admin, DB, check_csrf, csrf_token, guild_schema_ready, lock, lock_config,
@@ -34,6 +34,13 @@ async def require_schema(db):
         raise HTTPException(503, '请先部署 API 完成公会结算数据库升级')
 
 
+async def commission_schema_ready(db):
+    connection = await db.connection()
+    return await connection.run_sync(lambda conn: any(
+        col['name'] == 'guild_commission_bps' for col in inspect(conn).get_columns('host_guild_memberships')
+    ))
+
+
 async def rows(db, sql, **params):
     return (await db.execute(text(sql), params)).mappings().all()
 
@@ -43,6 +50,7 @@ async def guild_index(request: Request, admin: Admin, db: DB, page: int = Query(
                       page_size: str = Query('50'), custom_page_size: str | None = Query(None)):
     page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     ready = await guild_schema_ready(db)
+    commission_ready = ready and await commission_schema_ready(db)
     guilds = await rows(db, 'SELECT * FROM host_guilds ORDER BY name') if ready else []
     member_count = await db.scalar(text('SELECT COUNT(*) FROM host_guild_memberships')) if ready else 0
     bill_count = await db.scalar(text('SELECT COUNT(*) FROM guild_settlement_statements')) if ready else 0
@@ -61,7 +69,7 @@ async def guild_index(request: Request, admin: Admin, db: DB, page: int = Query(
         FROM guild_settlement_statements b LEFT JOIN host_guilds g ON b.recipient_kind = 'guild' AND g.id = b.recipient_id
         ORDER BY CASE WHEN b.status = 'paid' THEN 1 ELSE 0 END, b.month DESC, b.id DESC""" + paging, **params) if ready else []
     return templates.TemplateResponse(request, 'host_guild.html', dict(
-        active_menu='host-guilds', url=URL, ready=ready, guilds=guilds, members=members, bills=bills,
+        active_menu='host-guilds', url=URL, ready=ready, commission_ready=commission_ready, guilds=guilds, members=members, bills=bills,
         csrf=csrf_token(request), page_data={'page': page, 'page_size': page_size,
         'page_size_value': 'all' if page_size is None else str(page_size), 'total': total,
         'total_pages': total_pages}),
@@ -102,10 +110,11 @@ async def host_application(db, profile):
 @router.post('/members')
 async def start_membership(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
                            guild_id: int = Form(..., gt=0), user_id: int = Form(..., gt=0),
-                           mode: Literal['guild_collect', 'platform_split'] = Form(...),
+                           mode: Literal['guild_collect', 'platform_split', 'independent_commission'] = Form(...),
                            onboarding: Literal['existing', 'new'] = Form(...),
                            contract_reference: str = Form(..., min_length=1, max_length=128),
                            host_share_percent: str | None = Form(None, max_length=6),
+                           guild_commission_percent: str | None = Form(None, max_length=6),
                            host_paypal: str | None = Form(None, max_length=254),
                            verified: bool = Form(False), host_paypal_verified: bool = Form(False),
                            replace: bool = Form(False),
@@ -115,8 +124,20 @@ async def start_membership(request: Request, admin: Admin, db: DB, csrf: str = F
     reference = contract_reference.strip()
     if not verified or not reference:
         raise HTTPException(422, '请核验主播本人、成年资格及主播同意，并填写可查证的已签合同编号或签署凭证编号')
+    commission_ready = await commission_schema_ready(db)
+    commission_bps = None
     host_bps, host_email = 0, None
-    if mode == 'platform_split':
+    if mode == 'independent_commission':
+        if not commission_ready:
+            raise HTTPException(503, '请先部署 API 完成公会独立佣金升级')
+        commission_bps = parse_share_bps(guild_commission_percent or '', '公会佣金比例')
+        if commission_bps <= 0 or not host_paypal_verified:
+            raise HTTPException(422, '公会佣金必须大于 0%，并核验主播 PayPal')
+        host_bps, host_email = 10_000, paypal(host_paypal)
+        mode = 'platform_split'  # Keep the older App payout UX compatible.
+    elif commission_ready:
+        raise HTTPException(422, '新签或换签合同仅支持独立佣金；旧合同和历史流水不变')
+    elif mode == 'platform_split':
         host_bps = parse_share_bps(host_share_percent or '', '主播分账比例')
         if not 0 < host_bps < 10000 or not host_paypal_verified:
             raise HTTPException(422, '分账须核验主播 PayPal，且主播比例必须大于 0%、小于 100%')
@@ -180,11 +201,13 @@ async def start_membership(request: Request, admin: Admin, db: DB, csrf: str = F
         await db.execute(text('UPDATE host_guild_memberships SET ended_at = :at, ended_by = :admin WHERE id = :id'),
                          dict(at=at, admin=admin, id=current['id']))
     try:
-        await db.execute(text('''INSERT INTO host_guild_memberships (guild_id, host_account_id, host_user_id, mode,
-            host_bps, host_paypal, guild_paypal, contract_reference, started_at, started_by)
-            VALUES (:guild, :host, :uid, :mode, :bps, :host_email, :guild_email, :ref, :at, :admin)'''),
+        commission_column = ', guild_commission_bps' if commission_ready else ''
+        commission_value = ', :commission' if commission_ready else ''
+        await db.execute(text(f'''INSERT INTO host_guild_memberships (guild_id, host_account_id, host_user_id, mode,
+            host_bps, host_paypal, guild_paypal, contract_reference, started_at, started_by{commission_column})
+            VALUES (:guild, :host, :uid, :mode, :bps, :host_email, :guild_email, :ref, :at, :admin{commission_value})'''),
             dict(guild=guild_id, host=host_id, uid=uid, mode=mode, bps=host_bps, host_email=host_email,
-                 guild_email=guild['paypal_email'], ref=reference, at=at, admin=admin))
+                 guild_email=guild['paypal_email'], ref=reference, at=at, admin=admin, commission=commission_bps))
         # Do not unpause an existing host: a pause may be unrelated to the contract.
         await db.execute(text("UPDATE host_applications SET status = CASE WHEN status = 'paused' AND :is_existing "
                               "THEN status ELSE 'active' END, updated_at = :at, reviewed_by = :admin WHERE account_id = :id"),
@@ -236,8 +259,9 @@ async def statement_csv(bill_id: int, admin: Admin, db: DB):
     bill = await row(db, 'SELECT * FROM guild_settlement_statements WHERE id = :id', id=bill_id)
     if not bill:
         raise HTTPException(404, '账单不存在')
-    entries = await rows(db, '''SELECT m.guild_id, m.host_user_id, m.mode, e.source_key, e.kind,
-        a.eligible_at, a.usd_micros FROM host_earning_allocations a
+    commission_column = 'm.guild_commission_bps' if await commission_schema_ready(db) else 'NULL'
+    entries = await rows(db, f'''SELECT m.guild_id, m.host_user_id, m.mode, e.source_key, e.kind,
+        a.eligible_at, a.usd_micros, {commission_column} AS guild_commission_bps FROM host_earning_allocations a
         JOIN host_earnings e ON e.id = a.earning_id JOIN host_guild_memberships m ON m.id = e.guild_membership_id
         WHERE a.statement_id = :id ORDER BY a.id''', id=bill_id)
     output = io.StringIO()
@@ -245,7 +269,7 @@ async def statement_csv(bill_id: int, admin: Admin, db: DB):
     keys = ('id', 'month', 'recipient_kind', 'recipient_id', 'gross_cents', 'carry_in_micros', 'carry_out_micros')
     writer.writerow(keys)
     writer.writerow([bill[key] for key in keys])
-    keys = ('guild_id', 'host_user_id', 'mode', 'source_key', 'kind', 'eligible_at', 'usd_micros')
+    keys = ('guild_id', 'host_user_id', 'mode', 'source_key', 'kind', 'eligible_at', 'usd_micros', 'guild_commission_bps')
     writer.writerow(keys)
     writer.writerows([entry[key] for key in keys] for entry in entries)
     return Response(output.getvalue(), media_type='text/csv', headers={

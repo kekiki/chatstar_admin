@@ -101,7 +101,7 @@ async def upload_task_icon(
     except Exception as e:
         return {"code": 500, "msg": f"上传失败: {str(e)}"}
 
-def task_validation(audience, category, task_type, num, diamonds, cards):
+def task_validation(audience, category, task_type, num, diamonds, cards, *, existing_chat_cards=0):
     if audience not in (AUDIENCE_USER, AUDIENCE_HOST):
         return "任务对象必须为用户或主播"
     if task_type == TYPE_ONLINE_DURATION:
@@ -111,6 +111,8 @@ def task_validation(audience, category, task_type, num, diamonds, cards):
             return "在线时长必须为 1–1440 分钟的整数"
     if audience == AUDIENCE_HOST and (diamonds <= 0 or any(cards)):
         return "主播任务仅支持大于 0 的钻石奖励，领取后计入主播收益"
+    if not 0 <= cards[2] <= existing_chat_cards:
+        return "不再新增聊天卡奖励；旧任务的聊天卡数量只能保留或下调"
     return None
 
 
@@ -185,7 +187,8 @@ async def update_task(
 
     audience = task.audience if audience is None else audience
     type = type.strip()
-    error = task_validation(audience, category, type, num, reward_diamonds, (call_card_num, match_card_num, chat_card_num))
+    error = task_validation(audience, category, type, num, reward_diamonds, (call_card_num, match_card_num, chat_card_num),
+                            existing_chat_cards=max(0, task.chat_card_num or 0) if audience == task.audience else 0)
     if error:
         return {"code": 400, "msg": error}
 

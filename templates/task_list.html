@@ -193,7 +193,7 @@
         <option value="user">用户</option>
         <option value="host">主播</option>
     </select>
-    <div class="form-text host-reward-hint d-none">主播任务仅发放钻石，领取后按结算汇率计入主播收益。</div>
+    <div class="form-text host-reward-hint d-none">主播任务仅发放钻石并全额计入主播收益。签到、每日在线时长等任务奖励均不计公会佣金。</div>
 </div>
 {% endmacro %}
 
@@ -232,7 +232,7 @@
                     <div class="mb-3">
                         <label class="task-goal-label">天数/次数</label>
                         <input type="number" name="num" class="form-control" value="0">
-                        <div class="form-text online-task-hint d-none">在线时长仅用于每日任务。可分别添加多个档位，例如 30 分钟 / 1000 钻石、60 分钟 / 2000 钻石。</div>
+                        <div class="form-text online-task-hint d-none">在线时长仅用于每日任务。可分别添加多个档位，例如按运营确认的金额分别配置 30 分钟、60 分钟两档。</div>
                     </div>
                     <div class="mb-3">
                         <label>钻石奖励</label>
@@ -247,10 +247,7 @@
                             <label>匹配卡</label>
                             <input type="number" name="match_card_num" class="form-control" value="0">
                         </div>
-                        <div class="col-md-4">
-                            <label>聊天卡</label>
-                            <input type="number" name="chat_card_num" class="form-control" value="0">
-                        </div>
+                        <div class="col-md-4 form-text">新任务不再发放聊天卡，已发卡不受影响。</div>
                     </div>
                     <div class="row g-2 mt-1">
                         <div class="col-md-6">
@@ -311,7 +308,7 @@
                     <div class="mb-3">
                         <label class="task-goal-label">天数/次数</label>
                         <input type="number" name="num" id="editTaskNum" class="form-control" value="0">
-                        <div class="form-text online-task-hint d-none">在线时长仅用于每日任务。可分别添加多个档位，例如 30 分钟 / 1000 钻石、60 分钟 / 2000 钻石。</div>
+                        <div class="form-text online-task-hint d-none">在线时长仅用于每日任务。可分别添加多个档位，例如按运营确认的金额分别配置 30 分钟、60 分钟两档。</div>
                     </div>
                     <div class="mb-3">
                         <label>钻石奖励</label>
@@ -327,8 +324,9 @@
                             <input type="number" name="match_card_num" id="editTaskMatchCardNum" class="form-control" value="0">
                         </div>
                         <div class="col-md-4">
-                            <label>聊天卡</label>
-                            <input type="number" name="chat_card_num" id="editTaskChatCardNum" class="form-control" value="0">
+                            <label>历史聊天卡奖励</label>
+                            <input type="number" name="chat_card_num" id="editTaskChatCardNum" class="form-control" value="0" min="0" max="0">
+                            <div class="form-text">仅可保留或下调，不影响已领取的卡。</div>
                         </div>
                     </div>
                     <div class="row g-2 mt-1">
@@ -505,7 +503,8 @@ $(".edit-task-btn").click(function(){
     $("#editTaskRewardDiamonds").val(btn.attr("data-reward-diamonds"));
     $("#editTaskCallCardNum").val(btn.attr("data-call-card-num"));
     $("#editTaskMatchCardNum").val(btn.attr("data-match-card-num"));
-    $("#editTaskChatCardNum").val(btn.attr("data-chat-card-num"));
+    const previousChatCards = Math.max(0, parseInt(btn.attr("data-chat-card-num"), 10) || 0);
+    $("#editTaskChatCardNum").attr("max", previousChatCards).val(previousChatCards);
     $("#editTaskSort").val(btn.attr("data-sort"));
     $("#editTaskStatus").val(btn.attr("data-status"));
     syncTaskFields($("#editTaskForm"));

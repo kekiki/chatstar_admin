@@ -145,6 +145,60 @@ class HostSettlementAdminTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT host_account_id, host_user_id, host_bps, host_paypal '
                                         'FROM host_guild_memberships').fetchone(), (12, 1234, 8000, 'host@example.org'))
 
+    def test_new_contract_defaults_to_independent_commission_and_preserves_old_terms(self):
+        path = '/admin/host-settlement/guilds'
+        form = self._guild_form()
+        with sqlite3.connect(self.path) as db:
+            db.execute('UPDATE app_users SET is_anchor = 1, is_real = 1 WHERE id = 12')
+            db.execute("UPDATE host_applications SET status = 'active' WHERE account_id = 12")
+        self.assertEqual(self.client.post(path + '/members', data=form).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            db.execute('ALTER TABLE host_guild_memberships ADD COLUMN guild_commission_bps INTEGER')
+        html = self.client.get(path).text
+        self.assertIn('公会独立佣金（不扣主播收益）', html)
+        self.assertIn('name="guild_commission_percent" value="10"', html)
+        self.assertIn('签到、主播在线时长等任务奖励不计佣', html)
+        self.assertEqual(self.client.post(path + '/members', data=form).status_code, 422)
+        new = {**form, 'mode': 'independent_commission', 'contract_reference': 'SIGNED-NEW',
+               'guild_commission_percent': '10', 'host_paypal': 'host@example.org'}
+        self.assertEqual(self.client.post(path + '/members', data=new).status_code, 422)
+        new['host_paypal_verified'] = 'true'
+        self.assertEqual(self.client.post(path + '/members', data=new).status_code, 409)
+        self.assertEqual(self.client.post(path + '/members', data={**new, 'replace': 'true'}).status_code, 303)
+        self.assertIn('独立佣金（10.0%）', self.client.get(path).text)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT mode, host_bps, guild_commission_bps, host_paypal, ended_at IS NULL '
+                                        'FROM host_guild_memberships ORDER BY id').fetchall(), [
+                ('guild_collect', 0, None, None, 0),
+                ('platform_split', 10000, 1000, 'host@example.org', 1),
+            ])
+
+    def test_refund_copies_original_independent_payables_after_contract_change(self):
+        self._guild_form()
+        with sqlite3.connect(self.path) as db:
+            db.executescript('''ALTER TABLE host_earnings ADD COLUMN guild_membership_id INTEGER;
+                ALTER TABLE host_guild_memberships ADD COLUMN guild_commission_bps INTEGER;
+                CREATE TABLE host_earning_allocations (
+                    id INTEGER PRIMARY KEY, earning_id INTEGER, recipient_kind TEXT,
+                    recipient_id INTEGER, paypal_email TEXT, usd_micros INTEGER, eligible_at TIMESTAMP);
+                UPDATE host_earnings SET guild_membership_id=7 WHERE id=1;
+                INSERT INTO host_earning_allocations VALUES
+                    (1, 1, 'host', 12, 'old-host@example.org', 50000, '2026-05-01'),
+                    (2, 1, 'guild', 1, 'old-guild@example.org', 5000, '2026-05-01');
+                INSERT INTO host_guild_memberships (id, guild_id, host_account_id, host_user_id, mode, host_bps,
+                    host_paypal, guild_paypal, guild_commission_bps) VALUES
+                    (7, 1, 12, 1234, 'platform_split', 10000, 'new-host@example.org', 'new-guild@example.org', 1700);''')
+        form = {'csrf': self.csrf, 'refund_reference': 'REF-42'}
+        path = '/admin/host-settlement/earnings/1/reverse'
+        self.assertEqual(self.client.post(path, data=form).status_code, 303)
+        self.assertEqual(self.client.post(path, data=form).status_code, 409)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT recipient_kind, paypal_email, usd_micros FROM host_earning_allocations '
+                                        'WHERE earning_id != 1 ORDER BY recipient_kind').fetchall(), [
+                ('guild', 'old-guild@example.org', -5000),
+                ('host', 'old-host@example.org', -50000),
+            ])
+
     def test_configuration_form_keeps_existing_values_and_can_save(self):
         path = '/admin/host-settlement'
         html = self.client.get(path).text

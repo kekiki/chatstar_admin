@@ -27,7 +27,7 @@ def task_client(tmp_path):
             await conn.execute(text('''CREATE TABLE app_tasks (id INTEGER PRIMARY KEY, name TEXT, "desc" TEXT, icon TEXT,
                 num INTEGER, category INTEGER, type TEXT, reward_diamonds INTEGER, call_card_num INTEGER,
                 match_card_num INTEGER, chat_card_num INTEGER, sort INTEGER, status INTEGER)'''))
-            await conn.execute(text("INSERT INTO app_tasks (name, category) VALUES ('Legacy task', 1)"))
+            await conn.execute(text("INSERT INTO app_tasks (name, category, chat_card_num) VALUES ('Legacy task', 1, 2)"))
             await conn.run_sync(_upgrade_task_audience)
             await conn.run_sync(_upgrade_task_audience)
 
@@ -110,3 +110,16 @@ def test_add_and_edit_tasks_can_share_an_icon_without_uploading_again(task_clien
     assert 'Source task' not in result.text
     assert result.text.count(f'data-icon="{url}"') == 2
     assert result.text.count(f'data-task-icon="{url}"') == 1
+
+
+def test_chat_cards_are_not_a_new_task_reward_but_legacy_can_be_reduced(task_client):
+    client = task_client
+    def add(count):
+        return client.post('/admin/api/add_task', json={'name': 'New task', 'chat_card_num': count}).json()['code']
+    def update(count):
+        return client.put('/admin/api/update_task', json={'id': 1, 'chat_card_num': count}).json()['code']
+    assert add(1) == add(-1) == 400
+    assert add(0) == 200
+    assert update(3) == 400
+    assert update(2) == update(1) == 200
+    assert update(2) == 400

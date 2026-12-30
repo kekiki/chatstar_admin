@@ -535,7 +535,7 @@ async def reverse(earning_id: int, request: Request, admin: Admin, db: DB, csrf:
     guild_id = hit.get('guild_membership_id')
     if not guild_id and app and app['status'] == 'exited':
         raise HTTPException(409, '退出结算已锁定，请先人工核对，不要改动已出账金额')
-    if guild_id and not await row(db, "SELECT id FROM host_earning_allocations WHERE earning_id = :id AND recipient_kind = 'guild'", id=earning_id):
+    if guild_id and not await row(db, "SELECT id FROM host_earning_allocations WHERE earning_id = :id LIMIT 1", id=earning_id):
         raise HTTPException(409, '通话尚未完成最终计费，不能冲正')
     try:
         reversed_earning = await row(db, '''INSERT INTO host_earnings (account_id, source_key, kind, diamonds,

@@ -165,6 +165,14 @@ def _upgrade_host_task_timezone(sync_conn):
             sync_conn.execute(text(f'ALTER TABLE app_users ADD COLUMN{guard} {name} {definition}'))
 
 
+def _upgrade_call_connection_time(sync_conn):
+    from sqlalchemy import inspect, text
+
+    if 'connection_ms' not in {column['name'] for column in inspect(sync_conn).get_columns('call_audits')}:
+        guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+        sync_conn.execute(text(f'ALTER TABLE call_audits ADD COLUMN{guard} connection_ms INTEGER'))
+
+
 async def init_db_tables():
     global _tables_initialized
     if _tables_initialized:
@@ -181,6 +189,7 @@ async def init_db_tables():
         await conn.run_sync(_upgrade_media_playback)
         await conn.run_sync(_upgrade_user_app_version)
         await conn.run_sync(_upgrade_host_card_income)
+        await conn.run_sync(_upgrade_call_connection_time)
     _tables_initialized = True
 
 async def get_db():

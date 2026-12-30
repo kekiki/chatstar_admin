@@ -49,6 +49,7 @@
                     <th scope="col">挂断原因</th>
                     <th scope="col">拨打时间</th>
                     <th scope="col">挂断时间</th>
+                    <th scope="col" title="主叫发起请求到首次看到对方视频画面的耗时">通话连接时长</th>
                     <th scope="col">通话时长</th>
                     <th scope="col">匹配卡</th>
                     <th scope="col">通话卡</th>
@@ -67,6 +68,7 @@
                     <td>{{ item.end_reason }}</td>
                     <td>{{ item.dialed_at }}</td>
                     <td>{{ item.ended_at }}</td>
+                    <td>{{ item.connection_duration }}</td>
                     <td>{{ item.duration }}</td>
                     {% for slug in asset_slugs %}
                     {% set asset = item.assets.get(slug) %}
@@ -84,7 +86,7 @@
                     {% endfor %}
                 </tr>
                 {% else %}
-                <tr><td colspan="13" class="text-center text-muted py-3">暂无符合条件的通话记录</td></tr>
+                <tr><td colspan="14" class="text-center text-muted py-3">暂无符合条件的通话记录</td></tr>
                 {% endfor %}
             </tbody>
         </table>

@@ -10,7 +10,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import Depends, FastAPI
-from sqlalchemy import select, update
+from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 with patch.dict(os.environ, {
@@ -18,12 +18,25 @@ with patch.dict(os.environ, {
     **{f'R2_{name}': 'test' for name in ('ACCESS_KEY', 'SECRET_KEY', 'ACCOUNT_ID', 'BUCKET_NAME', 'ENDPOINT', 'PUBLIC_DOMAIN')},
 }):
     from auth import create_access_token
-    from database import Base, get_db
+    from database import Base, _upgrade_call_connection_time, get_db
     from models import AppUser, CallAuditTransaction, ChatMessage, Transaction
     from models.message import SYSTEM_USER_ID
     from models.call_audit import CallAudit, legacy_calls, legacy_metadata, legacy_realtime, legacy_simulated
     from routers.auth import require_login
     from routers.call_records import _csrf_token, router
+
+
+def test_call_connection_migration_is_idempotent():
+    engine = create_engine('sqlite://')
+    try:
+        with engine.begin() as conn:
+            conn.execute(text('CREATE TABLE call_audits (id INTEGER PRIMARY KEY)'))
+            conn.execute(text('INSERT INTO call_audits VALUES (1)'))
+            _upgrade_call_connection_time(conn)
+            _upgrade_call_connection_time(conn)
+            assert conn.execute(text('SELECT id, connection_ms FROM call_audits')).one() == (1, None)
+    finally:
+        engine.dispose()
 
 
 class CallRecordsTest(unittest.IsolatedAsyncioTestCase):
@@ -55,7 +68,7 @@ class CallRecordsTest(unittest.IsolatedAsyncioTestCase):
             db.add_all([
                 CallAudit(call_id=100, user_id=42, anchor_id=53, call_type='real', dialed_by='anchor',
                           dialed_at=day_start, ended_by='anchor', end_reason='anchor_manual',
-                          ended_at=datetime(2026, 12, 9, 16, 2), duration_seconds=80),
+                          ended_at=datetime(2026, 12, 9, 16, 2), duration_seconds=80, connection_ms=1523),
                 CallAudit(user_id=42, anchor_id=53, call_type='real', dialed_by='user',
                           dialed_at=datetime(2026, 12, 10, 15, 59, 59), end_reason='heartbeat_expired',
                           ended_at=day_end, duration_seconds=0),
@@ -93,6 +106,16 @@ class CallRecordsTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(f'<td>{value}</td>', body)
         self.assertEqual(body.count('<td>主播</td>'), 2)
         self.assertIn('共 1 条', response.text)
+
+    async def test_call_connection_duration_distinguishes_reported_and_missing(self):
+        response = await self.client.get('/admin/call_records')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('通话连接时长', response.text)
+        body = response.text.partition('<tbody>')[2].partition('</tbody>')[0]
+        self.assertEqual(body.count(' 秒</td>'), 1)
+        self.assertIn('<td>1.523 秒</td>\n                    <td>00:01:20</td>', body)
+        self.assertIn('<td>—</td>\n                    <td>00:00:08</td>', body)  # legacy
+        self.assertIn('<td>—</td>\n                    <td>00:00:00</td>', body)  # no video
 
     async def test_abnormal_filter_keeps_criteria_on_next_page(self):
         first = await self.client.get('/admin/call_records', params={'anchor_id': 53, 'end_reason': 'abnormal', 'page_size': 1})

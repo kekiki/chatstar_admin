@@ -87,7 +87,7 @@ def _records():
     audited = select(
         CallAudit.id, CallAudit.user_id, CallAudit.anchor_id, CallAudit.call_type, CallAudit.dialed_by,
         CallAudit.ended_by, CallAudit.end_reason, CallAudit.dialed_at, CallAudit.ended_at,
-        CallAudit.duration_seconds, literal(False).label('legacy'), CallAudit.tracks_assets,
+        CallAudit.duration_seconds, CallAudit.connection_ms, literal(False).label('legacy'), CallAudit.tracks_assets,
         func.coalesce(CallAudit.is_match, rtc.is_match, is_match).label('is_match'),
         literal(None, type_=sim.billing_period.type).label('billing_period'),
         literal(None, type_=sim.free_seconds.type).label('free_seconds'),
@@ -103,6 +103,7 @@ def _records():
         case((c.is_ended.is_(True), 'legacy_unknown')).label('end_reason'),
         c.created_time.label('dialed_at'), case((c.is_ended.is_(True), c.updated_time)).label('ended_at'),
         literal(None, type_=CallAudit.duration_seconds.type).label('duration_seconds'),
+        literal(None, type_=CallAudit.connection_ms.type).label('connection_ms'),
         literal(True).label('legacy'), literal(False).label('tracks_assets'), is_match.label('is_match'),
         sim.billing_period, sim.free_seconds, sim.paid_until,
     ).select_from(legacy_calls.outerjoin(legacy_realtime, rtc.call_id == c.id)
@@ -159,6 +160,7 @@ def _format_record(row, totals):
         'ended_by': PARTIES.get(row.ended_by, '—'),
         'end_reason': REASONS.get(row.end_reason, row.end_reason or '未记录挂断'),
         'dialed_at': display_time(row.dialed_at), 'ended_at': display_time(row.ended_at),
+        'connection_duration': '—' if row.connection_ms is None else f'{row.connection_ms / 1000:.3f} 秒',
         'duration': '—' if seconds is None else f'{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}',
     }
 

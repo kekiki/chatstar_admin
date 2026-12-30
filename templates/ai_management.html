@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+{% block content %}
+<h2 class="mb-2">AI 管理</h2>
+<p class="text-muted mb-4">这些设置全局生效，适用于所有应用。</p>
+<form id="ai-settings-form" class="vstack gap-3" style="max-width: 820px">
+    <fieldset class="card card-body">
+        <legend class="h5 mb-3">功能开关</legend>
+        {% for key, label, description in [
+            ('anchors_online', 'AI 主播在线', '关闭后，所有 AI 主播显示离线，不再参与新的匹配或通话；真人主播不受影响。'),
+            ('auto_reply_enabled', 'AI 主播自动回复', '关闭后，AI 主播不再自动回复聊天和送礼消息。'),
+            ('greetings_enabled', 'AI 打招呼消息', '关闭后，系统不再以 AI 主播或真人主播的名义主动发送打招呼消息。')
+        ] %}
+        <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" role="switch" name="{{ key }}" id="{{ key }}"
+                   aria-describedby="{{ key }}-help"{% if settings|attr(key) %} checked{% endif %}>
+            <label class="form-check-label" for="{{ key }}">{{ label }}</label>
+            <div class="form-text" id="{{ key }}-help">{{ description }}</div>
+        </div>
+        {% endfor %}
+    </fieldset>
+    <fieldset class="card card-body">
+        <legend class="h5 mb-2">打招呼频率</legend>
+        <p class="text-muted small mb-3">仅对在线且当天未发过消息的用户生效。后续发送间隔逐轮增长，并在基准间隔上下 20% 内随机浮动。</p>
+        <div class="row g-3">
+        {% for key, label, max_value, step in [
+            ('greeting_first_min_seconds', '首条消息最短延迟（秒）', max_seconds, 1),
+            ('greeting_first_max_seconds', '首条消息最长延迟（秒）', max_seconds, 1),
+            ('greeting_initial_min_seconds', '初始最短基准间隔（秒）', max_seconds, 1),
+            ('greeting_initial_max_seconds', '初始最长基准间隔（秒）', max_seconds, 1),
+            ('greeting_growth', '间隔增长倍数', max_growth, 'any'),
+            ('greeting_max_interval_seconds', '最大基准间隔（秒）', max_seconds, 1),
+            ('greeting_daily_limit', '每位用户每日消息上限（条）', max_daily_limit, 1)
+        ] %}
+            <div class="col-sm-6">
+                <label class="form-label" for="{{ key }}">{{ label }}</label>
+                <input class="form-control" type="number" name="{{ key }}" id="{{ key }}"
+                       value="{{ settings|attr(key) }}" min="1" max="{{ max_value }}" step="{{ step }}" required>
+            </div>
+        {% endfor %}
+        </div>
+    </fieldset>
+    <div><button class="btn btn-primary" type="submit" id="save-ai-settings">保存设置</button></div>
+</form>
+<script>
+(() => {
+    const form = document.getElementById('ai-settings-form');
+    const save = document.getElementById('save-ai-settings');
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        const data = Object.fromEntries([...form.querySelectorAll('input')].map(input => [
+            input.name, input.type === 'checkbox' ? input.checked : input.valueAsNumber
+        ]));
+        save.disabled = true;
+        apiRequest('/admin/api/ai_management', 'PUT', data).finally(() => { save.disabled = false; });
+    });
+})();
+</script>
+{% endblock %}

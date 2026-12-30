@@ -1,4 +1,5 @@
 from .admin import AdminUser
+from .ai_settings import AISettings
 from .call_audit import CallAudit, CallAuditTransaction
 from .app_list import AppList
 from .new_user_reward import AppNewUserReward
@@ -16,4 +17,4 @@ from .task import Task
 from .config import AppConfig
 from .transaction import Transaction
 
-__all__ = ['AdminUser', 'CallAudit', 'CallAuditTransaction', 'AppList', 'AppNewUserReward', 'AppReview', 'AppUser', 'UserReport', 'PayOrder', 'ChatMessage', 'DailyStat', 'DailyUserActivity', 'Media', 'BlackWhiteUser', 'BlackWhiteIp', 'BlackWhiteDevice', 'Product', 'Gift', 'GiftCharge', 'GiftRecord', 'GiftRefund', 'Task', 'AppConfig', 'Transaction']
+__all__ = ['AISettings', 'AdminUser', 'CallAudit', 'CallAuditTransaction', 'AppList', 'AppNewUserReward', 'AppReview', 'AppUser', 'UserReport', 'PayOrder', 'ChatMessage', 'DailyStat', 'DailyUserActivity', 'Media', 'BlackWhiteUser', 'BlackWhiteIp', 'BlackWhiteDevice', 'Product', 'Gift', 'GiftCharge', 'GiftRecord', 'GiftRefund', 'Task', 'AppConfig', 'Transaction']

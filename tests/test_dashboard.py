@@ -165,8 +165,11 @@ class DashboardRoutesTest(unittest.TestCase):
             'new_income': 19.34, 'total_income': 19.34, 'new_users': 1, 'user_dau': 1,
             'new_anchors': 1, 'anchor_dau': 2, 'live': {},
         })
-        self.assertIn('19.34 / 19.34', response.text)
-        self.assertIn('— / 1 / 2', response.text)
+        self.assertIn('class="dashboard-kpi-value">19.34 <span>USD</span>', response.text)
+        self.assertIn('<dt>新增收入</dt><dd>19.34</dd>', response.text)
+        self.assertIn('<dt>在线真人主播</dt><dd>—</dd>', response.text)
+        self.assertIn('<dt>新增真人主播</dt><dd>1</dd>', response.text)
+        self.assertIn('历史数据', response.text)
 
     def test_today_fetches_filtered_live_metrics_and_renders_zero(self):
         counters = {'online_users': 1000, 'online_anchors': 0, 'matchable': 60, 'callable': 20, 'paid_callable': 5}
@@ -176,6 +179,10 @@ class DashboardRoutesTest(unittest.TestCase):
             })
         live.assert_awaited_once_with('example.alpha', 'JP')
         self.assertEqual(response.status_code, 200)
-        self.assertIn('60 / 20 / 5', response.text)
-        self.assertIn('1,000 / 0 / —', response.text)
-        self.assertIn('0 / 0 / —', response.text)
+        self.assertIn('class="dashboard-kpi-value">20</p>', response.text)
+        self.assertIn('<dt>可匹配</dt><dd>60</dd>', response.text)
+        self.assertIn('<dt>付费可通话</dt><dd>5</dd>', response.text)
+        self.assertIn('<dt>在线用户</dt><dd>1,000</dd>', response.text)
+        self.assertIn('<dt>新增用户</dt><dd>0</dd>', response.text)
+        self.assertIn('<dt>在线真人主播</dt><dd>0</dd>', response.text)
+        self.assertIn('<dt>新增真人主播</dt><dd>0</dd>', response.text)

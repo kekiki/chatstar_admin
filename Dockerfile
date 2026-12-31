@@ -11,6 +11,7 @@ COPY auth.py cloudflare_access.py config.py database.py image_utils.py login_gua
 COPY models/ ./models/
 COPY routers/ ./routers/
 COPY templates/ ./templates/
+COPY static/ ./static/
 
 USER 10001:10001
 EXPOSE 8080

@@ -20,6 +20,8 @@
 !routers/**
 !templates/
 !templates/**
+!static/
+!static/**
 **/__pycache__/
 **/*.py[cod]
 **/.DS_Store

@@ -1,26 +1,31 @@
 {% extends 'base.html' %}
+{% from '_ui.html' import icon %}
 {% block content %}
-<h2 class="mb-2">AI 管理</h2>
-<p class="text-muted mb-4">这些设置全局生效，适用于所有应用。</p>
-<form id="ai-settings-form" class="vstack gap-3" style="max-width: 820px">
-    <fieldset class="card card-body">
-        <legend class="h5 mb-3">功能开关</legend>
+<header class="admin-page-head">
+    <div><span class="admin-kicker">运营与资源</span><h1>AI 管理</h1><p>管理 AI 主播在线状态、自动回复和主动打招呼。</p></div>
+    <span class="admin-meta">{{ icon('settings') }}全局配置 · 所有应用</span>
+</header>
+<form id="ai-settings-form" class="vstack gap-3 ai-settings-form">
+    <section class="admin-surface ai-settings-panel" aria-labelledby="ai-switches-title">
+        <header><h2 id="ai-switches-title">功能开关</h2><p>按需开启或暂停各项自动化功能。</p></header>
         {% for key, label, description in [
             ('anchors_online', 'AI 主播在线', '关闭后，所有 AI 主播显示离线，不再参与新的匹配或通话；真人主播不受影响。'),
             ('auto_reply_enabled', 'AI 主播自动回复', '关闭后，AI 主播不再自动回复聊天和送礼消息。'),
             ('greetings_enabled', 'AI 打招呼消息', '关闭后，系统不再以 AI 主播或真人主播的名义主动发送打招呼消息。')
         ] %}
-        <div class="form-check form-switch mb-3">
-            <input class="form-check-input" type="checkbox" role="switch" name="{{ key }}" id="{{ key }}"
-                   aria-describedby="{{ key }}-help"{% if settings|attr(key) %} checked{% endif %}>
-            <label class="form-check-label" for="{{ key }}">{{ label }}</label>
-            <div class="form-text" id="{{ key }}-help">{{ description }}</div>
+        <div class="ai-switch-row">
+            <div><label class="form-check-label" for="{{ key }}">{{ label }}</label>
+                <div class="form-text" id="{{ key }}-help">{{ description }}</div></div>
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" role="switch" name="{{ key }}" id="{{ key }}"
+                       aria-describedby="{{ key }}-help"{% if settings|attr(key) %} checked{% endif %}>
+            </div>
         </div>
         {% endfor %}
-    </fieldset>
-    <fieldset class="card card-body">
-        <legend class="h5 mb-2">打招呼频率</legend>
-        <p class="text-muted small mb-3">仅对在线且当天未发过消息的用户生效。后续发送间隔逐轮增长，并在基准间隔上下 20% 内随机浮动。</p>
+    </section>
+    <section class="admin-surface ai-settings-panel" aria-labelledby="ai-frequency-title">
+        <header><h2 id="ai-frequency-title">打招呼频率</h2>
+            <p>仅对在线且当天未发过消息的用户生效。后续发送间隔逐轮增长，并在基准间隔上下 20% 内随机浮动。</p></header>
         <div class="row g-3">
         {% for key, label, max_value, step in [
             ('greeting_first_min_seconds', '首条消息最短延迟（秒）', max_seconds, 1),
@@ -38,8 +43,8 @@
             </div>
         {% endfor %}
         </div>
-    </fieldset>
-    <div><button class="btn btn-primary" type="submit" id="save-ai-settings">保存设置</button></div>
+    </section>
+    <div class="ai-settings-actions"><span>修改后请保存设置。</span><button class="btn btn-primary" type="submit" id="save-ai-settings">保存设置</button></div>
 </form>
 <script>
 (() => {

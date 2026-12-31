@@ -3,7 +3,7 @@
 {% block content %}
 <div class="container-fluid py-3">
   <h2>公会合作与分账</h2>
-  <p class="text-body-secondary">平台核验合同和收款账户；个人直结仍在“主播招募与结算”中管理。</p>
+  <p class="text-body-secondary">平台核验合同和收款账户；个人直结仍在“主播入驻与结算”中管理。 <a href="/admin/host-settlement/signing">发起公会代表网页签约</a></p>
   {% if not ready %}<div class="alert alert-warning">API 尚未完成公会结算数据库升级，请先重启 API。</div>{% endif %}
   {% if ready %}
   <div class="row g-3">
@@ -58,7 +58,7 @@
           </fieldset>
           <label class="form-label" for="member-contract">已签合同或签署凭证编号</label>
           <input class="form-control" id="member-contract" name="contract_reference" maxlength="128" required aria-describedby="member-contract-help">
-          <div class="form-text mb-2" id="member-contract-help">本后台不生成合同，也不提供签署或上传。请填写线下已签合同的编号，或电子签平台的签署单号。已签但无编号，可先归档签署凭证，再填写能查到该凭证的内部归档号。尚未签署请先签署，不要填占位编号。</div>
+          <div class="form-text mb-2" id="member-contract-help">请填写能证明该主播本人同意加入该公会的合同编号或归档凭证。公会代表的网页签约凭证不能替代主播本人的加入确认，请单独核验并留存。</div>
           <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="verified" value="true" required> 已核验主播身份、成年资格、已签合同及主播同意</label>
           <noscript><div class="alert alert-warning py-2">请启用 JavaScript，以便显示当前入驻方式及结算模式所需的字段。</div></noscript>
           <button class="btn btn-primary">绑定/切换合同</button>

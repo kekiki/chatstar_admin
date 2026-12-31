@@ -6,7 +6,7 @@
     <a class="btn btn-success"
         href="/admin/order/export?keyword={{ keyword }}&start_date={{ start_date }}&end_date={{ end_date }}&status={{ status }}">导出Excel</a>
 </div>
-<form action="/admin/order" method="get" class="row g-3 mb-4 align-items-end">
+<form action="/admin/order" method="get" class="row admin-filter-panel g-3 mb-4 align-items-end">
     <div class="col-auto">
         <label>全局关键词</label>
         <input class="form-control" name="keyword" value="{{ keyword }}" placeholder="订单ID/用户ID/金额">
@@ -33,7 +33,6 @@
         <a href="/admin/order" class="btn btn-outline-secondary">重置</a>
     </div>
 </form>
-<hr>
 <div class="card">
     <div class="table-responsive">
         <table class="table table-hover table-striped mb-0 compact-table">

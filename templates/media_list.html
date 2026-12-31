@@ -5,7 +5,7 @@
     <h2>媒体列表</h2>
     <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addMediaModal">新增媒体</button>
 </div>
-<form action="/admin/media" method="get" class="row g-3 mb-4 align-items-end">
+<form action="/admin/media" method="get" class="row admin-filter-panel g-3 mb-4 align-items-end">
     <div class="col-auto">
         <label>全局关键词</label>
         <input class="form-control" name="keyword" value="{{ keyword }}" placeholder="用户ID">
@@ -31,7 +31,6 @@
         <a href="/admin/media" class="btn btn-outline-secondary">重置</a>
     </div>
 </form>
-<hr>
 <div class="card">
     <div class="table-responsive">
         <table class="table table-hover table-striped mb-0 compact-table">

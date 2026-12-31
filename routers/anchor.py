@@ -298,7 +298,7 @@ async def delete_anchor(
         return {"code": 404, "msg": "主播不存在"}
     linked = await db.scalar(text('SELECT 1 FROM host_applications WHERE host_account_id = :id'), {'id': anchor.id})
     if linked:
-        return {"code": 409, "msg": "请在主播招募与结算中结束合作，不能直接删除绑定主播号"}
+        return {"code": 409, "msg": "请在主播入驻与结算中结束合作，不能直接删除绑定主播号"}
     await db.delete(anchor)
     await db.commit()
     return {"code": 200, "msg": "删除成功"}

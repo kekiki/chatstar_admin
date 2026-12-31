@@ -1,45 +1,44 @@
+{% from '_ui.html' import brand, icon, symbols %}
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>后台管理登录</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>管理员登录 · ChatStar 管理后台</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        body {
-            background: linear-gradient(135deg, #4158D0 0%, #C850C0 100%);
-            min-height: 100vh;
-            display: flex;
-            align-items: center;
-        }
-        .login-card {
-            border-radius: 16px;
-            box-shadow: 0 8px 32px rgba(0,0,0,0.15);
-        }
-    </style>
+    <link href="/static/admin-ui.css" rel="stylesheet">
 </head>
-<body>
-<div class="container">
-    <div class="row justify-content-center">
-        <div class="col-md-4">
-            <div class="card login-card p-4">
-                <h3 class="text-center mb-4">APP管理后台</h3>
-                {% if msg %}
-                    <div class="alert alert-danger">{{ msg }}</div>
-                {% endif %}
-                <form method="post">
-                    <div class="mb-3">
-                        <label>管理员账号</label>
-                        <input type="text" name="username" class="form-control" required>
-                    </div>
-                    <div class="mb-3">
-                        <label>登录密码</label>
-                        <input type="password" name="password" class="form-control" required>
-                    </div>
-                    <button class="btn btn-primary w-100">登录后台</button>
-                </form>
-            </div>
+<body class="admin-login">
+{{ symbols() }}
+<main class="login-layout">
+    <section class="login-intro" aria-labelledby="login-intro-title">
+        <div class="admin-brand">{{ brand() }}</div>
+        <div class="login-orbits" aria-hidden="true"><i></i><i></i><i></i>{{ icon('brand') }}</div>
+        <div class="login-intro-copy">
+            <span class="login-eyebrow">CHATSTAR CONSOLE</span>
+            <h1 id="login-intro-title">运营管理后台</h1>
+            <p>在同一个工作台查看运营数据、管理用户与主播、核对订单及交易记录。</p>
         </div>
-    </div>
-</div>
+    </section>
+    <section class="login-form-area" aria-labelledby="login-form-title">
+        <div class="login-form-wrap">
+            <span class="login-lock">{{ icon('lock') }}</span>
+            <h2 id="login-form-title">管理员登录</h2>
+            <p>请使用管理员账号登录 ChatStar。</p>
+            {% if msg %}<div class="alert alert-danger" role="alert">{{ msg }}</div>{% endif %}
+            <form method="post">
+                <div class="mb-3">
+                    <label class="form-label" for="admin-username">管理员账号</label>
+                    <input id="admin-username" type="text" name="username" class="form-control" autocomplete="username" required>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label" for="admin-password">登录密码</label>
+                    <input id="admin-password" type="password" name="password" class="form-control" autocomplete="current-password" required>
+                </div>
+                <button type="submit" class="btn btn-primary w-100">登录后台</button>
+            </form>
+        </div>
+    </section>
+</main>
 </body>
 </html>

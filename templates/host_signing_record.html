@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>ChatStar · 网页签约</title>
+    <link rel="stylesheet" href="/static/host-signing-record.css">
+</head>
+<body><main>
+    <a href="{{ url }}">返回网页签约</a>
+    {% if link %}
+    <h1>签约链接已生成</h1>
+    <p>复制完整链接（包含 <code>#</code> 及其后的内容），只发送到 <strong>{{ email }}</strong>。链接仅此处显示；如果丢失，请撤销后重发。</p>
+    <label for="signature-link">专属签约链接</label>
+    <input id="signature-link" type="text" value="{{ link }}" readonly autocomplete="off" spellcheck="false">
+    <p>凭证编号：{{ reference }}<br>有效期至：{{ expires|signed_time }}（UTC+8）</p>
+    {% else %}
+    <h1>签约记录</h1>
+    <p>凭证编号：<strong>{{ reference }}</strong></p>
+    <dl>
+        <dt>类型 / 对象</dt><dd>{{ '个人主播 · ' ~ record.user_id if record.kind == 'personal' else '公会 · ' ~ record.party }}</dd>
+        <dt>签署人 / 联系邮箱</dt><dd>{{ record.signer_name }} · {{ record.email }}</dd>
+        <dt>发起人 / 时间</dt><dd>{{ record.created_by }} · {{ record.created_at|signed_time }}（UTC+8）</dd>
+        <dt>状态</dt><dd>{{ {'signed': '已签', 'revoked': '已撤销', 'expired': '已过期', 'superseded': '协议已更新', 'pending': '待签'}[record.status] }}</dd>
+        {% if record.revoked_at %}<dt>撤销人 / 时间</dt><dd>{{ record.revoked_by }} · {{ record.revoked_at|signed_time }}（UTC+8）</dd>{% endif %}
+        {% if record.signed_at %}
+        <dt>签署方式</dt><dd>一次性专属网页链接</dd>
+        <dt>签署姓名 / 时间</dt><dd>{{ record.signed_name }} · {{ record.signed_at|signed_time }}（UTC+8）</dd>
+        {% if record.signed_paypal_email %}<dt>确认的 PayPal</dt><dd>{{ record.signed_paypal_email }}</dd>{% endif %}
+        <dt>电子签署声明</dt><dd>{{ record.consent_text }}（{{ record.consent_version }}）</dd>
+        {% endif %}
+        <dt>协议版本</dt><dd>{{ record.agreement_version }}</dd>
+        <dt>正文 SHA-256</dt><dd><code>{{ record.agreement_sha256 }}</code></dd>
+    </dl>
+    <h2>协议正文快照</h2><pre dir="auto">{{ record.agreement_body }}</pre>
+    {% endif %}
+</main></body>
+</html>

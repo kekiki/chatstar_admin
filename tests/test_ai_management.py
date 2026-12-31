@@ -55,7 +55,8 @@ class AIManagementTest(unittest.IsolatedAsyncioTestCase):
         self.login()
         page = await self.client.get(PAGE)
         self.assertEqual(page.status_code, 200, page.text)
-        self.assertIn('href="/admin/ai_management" class="active"', page.text)
+        self.assertIn('href="/admin/ai_management" class="active" aria-current="page"', page.text)
+        self.assertIn('id="adminMenuSearch"', page.text)
         for key in ('anchors_online', 'auto_reply_enabled', 'greetings_enabled'):
             self.assertRegex(page.text, rf'id="{key}"\s+aria-describedby="{key}-help" checked')
         self.assertRegex(page.text, r'id="greeting_daily_limit"\s+value="20"')
@@ -72,6 +73,15 @@ class AIManagementTest(unittest.IsolatedAsyncioTestCase):
         page = await self.client.get(PAGE)
         self.assertRegex(page.text, r'id="greeting_daily_limit"\s+value="5"')
         self.assertNotIn('aria-describedby="anchors_online-help" checked', page.text)
+
+    async def test_admin_assets_are_served_for_login_and_authenticated_pages(self):
+        login = await self.client.get('/login')
+        self.assertIn('href="/static/admin-ui.css"', login.text)
+        self.assertIn('autocomplete="current-password"', login.text)
+        for path, media_type in (('/static/admin-ui.css', 'text/css'), ('/static/admin-ui.js', 'javascript')):
+            response = await self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(media_type, response.headers['content-type'])
 
     async def test_validation_does_not_replace_settings(self):
         self.login()

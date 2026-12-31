@@ -2,7 +2,7 @@
 {% from "_pagination.html" import render_pagination %}
 {% block content %}
 <h2 class="mb-3">通话记录</h2>
-<form action="/admin/call_records" method="get" class="row g-3 mb-3 align-items-end">
+<form action="/admin/call_records" method="get" class="row admin-filter-panel g-3 mb-3 align-items-end">
     {% for key, label in [('user_id', '用户ID'), ('anchor_id', '主播ID')] %}
     <div class="col-auto">
         <label for="{{ key }}">{{ label }}</label>

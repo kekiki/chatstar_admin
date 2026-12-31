@@ -1,0 +1,117 @@
+{% extends 'base.html' %}
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block content %}
+<main class="container-fluid px-0">
+    <div class="mb-4">
+        <h2 class="mb-1">网页签约</h2>
+        <p class="text-body-secondary mb-0">运营生成专属链接并手动发邮件。对方在手机或电脑网页签署，签完由运营核对后手动开通。</p>
+    </div>
+    {% if not installed %}
+    <div class="alert alert-warning">签约库尚未就绪，请先启动新版 API。</div>
+    {% else %}
+    {% if not enabled %}<div class="alert alert-warning">签约链接生成未启用。请先配置 API 和后台的签约网址。已归档的签署记录仍可查看。</div>{% endif %}
+    <section class="card mb-4"><div class="card-body">
+        <h3 class="h5">个人主播协议</h3>
+        <p class="small text-body-secondary">修改后保存草稿，确认无误再发布。系统自动生成 host-v1、host-v2……，历史版本和已签署记录保留。</p>
+        {% if personal_state %}
+        <p class="small text-body-secondary">当前版本：<strong>{{ personal_state.agreement_version or '尚未发布' }}</strong>{% if personal_state.published_at %} · {{ personal_state.published_at|signed_time }}（UTC+8）{% endif %}</p>
+        <form method="post" action="/admin/host-settlement/agreement/draft">
+            {{ token() }}
+            <textarea class="form-control mb-3" name="body" rows="10" dir="auto" maxlength="100000" required>{{ personal_state.agreement_draft if personal_state.agreement_draft is not none else personal_state.published_body or '' }}</textarea>
+            <button class="btn btn-outline-primary" type="submit">保存个人协议草稿</button>
+        </form>
+        {% if personal_draft_digest %}
+        <div class="border rounded bg-body-tertiary p-3 mb-3" dir="auto" style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow-y: auto">{{ personal_state.agreement_draft }}</div>
+        {% if personal_draft_digest == personal_state.published_sha256 %}<p class="text-body-secondary mb-0">草稿与当前版本一致，无需发布。</p>
+        {% else %}<form method="post" action="/admin/host-settlement/agreement/publish">{{ token() }}<input type="hidden" name="draft_digest" value="{{ personal_draft_digest }}"><button class="btn btn-success" type="submit">发布个人协议新版本</button></form>{% endif %}
+        {% endif %}
+        {% else %}<p class="alert alert-warning mb-0">结算配置未初始化，请先启动新版 API。</p>{% endif %}
+    </div></section>
+    <div class="row g-3 mb-4">
+        <div class="col-12 col-lg-6">
+            <section class="card h-100"><div class="card-body">
+                <h3 class="h5">个人主播</h3>
+                <p class="small text-body-secondary">先在「主播入驻与结算」录入邮件申请并通过初审。邀请发往已建档的联系邮箱；签约人同时确认本人 PayPal 邮箱。</p>
+                <form action="{{ url }}/invitations" method="post">
+                    {{ token() }}<input type="hidden" name="kind" value="personal">
+                    <fieldset{% if not enabled %} disabled{% endif %}>
+                        <label class="form-label" for="signing-user">ChatStar 用户 ID</label>
+                        <input class="form-control mb-3" id="signing-user" name="user_id" value="{{ user_id or '' }}" inputmode="numeric" pattern="[1-9][0-9]{0,9}" required>
+                        <label class="form-label" for="personal-signer">签署人姓名</label>
+                        <input class="form-control mb-3" id="personal-signer" name="signer_name" maxlength="120" required>
+                        <label class="form-check d-flex gap-2 mb-3"><input class="form-check-input" type="checkbox" name="verified" value="true" required>已核验本人、年龄、ChatStar 账号和联系邮箱</label>
+                        <button class="btn btn-primary" type="submit">生成个人签约链接</button>
+                    </fieldset>
+                </form>
+            </div></section>
+        </div>
+        <div class="col-12 col-lg-6">
+            <section class="card h-100"><div class="card-body">
+                <h3 class="h5">公会代表</h3>
+                <p class="small text-body-secondary">在「公会合作与分账」核验并录入公会。代表签约只记录公会合作，不代表旗下主播已经同意加入。</p>
+                {% if not guild_template %}
+                <p class="alert alert-warning py-2">尚无正式公会协议，不能发起公会签约。</p>
+                {% else %}
+                <p class="small text-body-secondary">当前公会协议：<strong>{{ guild_template.version }}</strong></p>
+                {% endif %}
+                <form action="{{ url }}/invitations" method="post">
+                    {{ token() }}<input type="hidden" name="kind" value="guild">
+                    <fieldset{% if not enabled or not guild_template or not guilds %} disabled{% endif %}>
+                        <label class="form-label" for="signing-guild">公会</label>
+                        <select class="form-select mb-3" id="signing-guild" name="guild_id" required>
+                            <option value="">选择已核验公会</option>
+                            {% for guild in guilds %}<option value="{{ guild.id }}">{{ guild.name }}</option>{% endfor %}
+                        </select>
+                        <label class="form-label" for="guild-signer">授权代表姓名</label>
+                        <input class="form-control mb-3" id="guild-signer" name="signer_name" maxlength="120" required>
+                        <label class="form-label" for="guild-email">代表联系邮箱</label>
+                        <input class="form-control mb-3" id="guild-email" name="email" type="email" maxlength="254" required>
+                        <label class="form-check d-flex gap-2 mb-3"><input class="form-check-input" type="checkbox" name="verified" value="true" required>已核验公会主体、代表权限、联系邮箱和收款账号</label>
+                        <button class="btn btn-primary" type="submit">生成公会签约链接</button>
+                    </fieldset>
+                </form>
+            </div></section>
+        </div>
+    </div>
+    <details class="card mb-4 p-3">
+        <summary class="fw-semibold">公会协议</summary>
+        <p class="small text-body-secondary mt-3">只发布已定稿的公会框架协议。系统自动生成 agency-v1、agency-v2……；发布新版本后，旧版本的待签链接失效，历史签署记录不变。</p>
+        <form action="{{ url }}/guild-agreement" method="post">
+            {{ token() }}
+            <label class="form-label" for="guild-body">正式协议正文（纯文本）</label>
+            <textarea class="form-control mb-3" id="guild-body" name="body" rows="10" dir="auto" maxlength="100000" required></textarea>
+            <label class="form-check d-flex gap-2 mb-3"><input class="form-check-input" type="checkbox" name="confirmed" value="true" required>已核对正文、适用语言与签约主体，确认发布</label>
+            <button class="btn btn-outline-primary" type="submit">发布新版本</button>
+        </form>
+    </details>
+    {% set labels = {'pending': '待签', 'signed': '已签', 'revoked': '已撤销', 'expired': '已过期', 'superseded': '协议已更新'} %}
+    <section class="card"><div class="card-body">
+        <h3 class="h5">签约记录</h3>
+        {% if records %}
+        <div class="table-responsive"><table class="table align-middle">
+            <thead><tr><th scope="col">类型 / 对象</th><th scope="col">签署人 / 邮箱</th><th scope="col">版本 / 状态</th><th scope="col">操作</th></tr></thead>
+            <tbody>
+            {% for record in records %}
+            <tr>
+                <td>{{ '个人主播' if record.kind == 'personal' else '公会' }} · {{ record.user_id if record.kind == 'personal' else record.party }}</td>
+                <td>{{ record.signer_name }}<br><span class="small text-body-secondary">{{ record.email }}</span></td>
+                <td>{{ record.agreement_version }} · {{ labels[record.status] }}</td>
+                <td><div class="d-flex flex-wrap gap-2">
+                    <a class="btn btn-outline-secondary btn-sm" href="{{ url }}/invitations/{{ record.id }}">查看记录</a>
+                    {% if record.status == 'pending' %}
+                    <form method="post" action="{{ url }}/invitations/{{ record.id }}/revoke">{{ token() }}<button class="btn btn-outline-danger btn-sm" type="submit">撤销</button></form>
+                    {% endif %}
+                </div></td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table></div>
+        {% else %}<p class="text-body-secondary">本页暂无签约记录。</p>{% endif %}
+        {% if cursor or next_cursor %}<nav aria-label="签约记录分页" class="d-flex gap-3">
+            {% if cursor %}<a href="{{ url }}?cursor={{ [cursor - 50, 0]|max }}">上一页</a>{% endif %}
+            {% if next_cursor %}<a href="{{ url }}?cursor={{ next_cursor }}">下一页</a>{% endif %}
+        </nav>{% endif %}
+    </div></section>
+    {% endif %}
+</main>
+{% endblock %}

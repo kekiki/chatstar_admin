@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime
 import hashlib
 import os
+import re
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -20,6 +21,7 @@ with patch.dict(os.environ, {
 }):
     from auth import create_access_token
     from routers.host_guild import router as guild_router
+    from routers.host_signing import router as signing_router
     from routers.host_settlement import csrf_token, get_db, review, router
 
 
@@ -54,6 +56,7 @@ class HostSettlementAdminTest(unittest.TestCase):
                     language_code TEXT, balance INTEGER, total INTEGER, call_card_num INTEGER, match_card_num INTEGER,
                     chat_card_num INTEGER, follow_count INTEGER, fans_count INTEGER, like_count INTEGER,
                     call_price INTEGER, is_reward_received BOOLEAN);
+                CREATE TABLE app_black_white_user (id INTEGER PRIMARY KEY, user_id INTEGER, status INTEGER);
                 CREATE TABLE host_earnings (id INTEGER PRIMARY KEY, account_id INTEGER, source_key TEXT UNIQUE,
                     kind TEXT, diamonds INTEGER, diamonds_per_usd INTEGER, usd_micros INTEGER,
                     recognized_at TIMESTAMP, reversal_of INTEGER UNIQUE, refund_reference TEXT,
@@ -84,12 +87,160 @@ class HostSettlementAdminTest(unittest.TestCase):
         app = FastAPI()
         app.include_router(router)
         app.include_router(guild_router)
+        app.include_router(signing_router)
         app.dependency_overrides[get_db] = override_db
         self.client = TestClient(app, follow_redirects=False)
         self.addCleanup(self.client.close)
         token = create_access_token({'sub': 'test-admin'})
         self.client.cookies.set('admin_token', token)
         self.csrf = hashlib.sha256(('host-settlement:' + token).encode()).hexdigest()
+
+    def _email_intake(self):
+        return {'csrf': self.csrf, 'user_id': 5678, 'country': ' Philippines ',
+                'languages': 'English, Filipino', 'contact_email': ' contact2@example.org '}
+
+    def test_web_signing_admin_and_manual_personal_activation(self):
+        url = '/admin/host-settlement/signing'
+        self.assertIn('签约库尚未就绪', self.client.get(url).text)
+        body = 'Fixture agreement\n<script>not markup</script>'
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        with sqlite3.connect(self.path) as db:
+            db.executescript('''CREATE TABLE guild_signing_agreements (id INTEGER PRIMARY KEY, version TEXT UNIQUE,
+                body TEXT, sha256 TEXT, published_at TIMESTAMP, published_by TEXT);
+                CREATE TABLE host_signing_invitations (id TEXT PRIMARY KEY, token_digest TEXT UNIQUE, kind TEXT,
+                subject_id INTEGER, user_id INTEGER, party TEXT, signer_name TEXT, email TEXT,
+                agreement_version TEXT, agreement_body TEXT, agreement_sha256 TEXT, created_at TIMESTAMP, created_by TEXT,
+                expires_at TIMESTAMP, revoked_at TIMESTAMP, revoked_by TEXT, otp_digest TEXT, proof_digest TEXT,
+                verified_at TIMESTAMP, signed_at TIMESTAMP, signed_name TEXT, signed_paypal_email TEXT,
+                consent_version TEXT, consent_text TEXT);
+                CREATE TABLE host_guilds (id INTEGER PRIMARY KEY, name TEXT, paypal_email TEXT, verified_at TEXT, verified_by TEXT);
+                INSERT INTO host_guilds (id, name, paypal_email, verified_at, verified_by)
+                    VALUES (19, 'Fixture guild', 'payout@example.org', '2026-04-01', 'admin');
+                INSERT INTO app_users (id, user_id, is_review, is_anchor, is_real, balance)
+                    VALUES (13, 5678, 0, 0, 0, 900);''')
+            db.execute('UPDATE host_agreements SET body = ?, sha256 = ? WHERE version = ?', (body, digest, 'v1'))
+        with patch.dict(os.environ, {'HOST_SIGNING_PUBLIC_URL': 'https://sign.example.org/host-signing'}):
+            intake = '/admin/host-settlement/applications'
+            self.assertEqual(self.client.post(intake + '/email', data=self._email_intake()).status_code, 303)
+            personal = {'csrf': self.csrf, 'kind': 'personal', 'user_id': 5678, 'signer_name': 'Test Name',
+                        'verified': 'true', 'email': 'ignored@example.org'}
+            guild = {'csrf': self.csrf, 'kind': 'guild', 'guild_id': 19, 'signer_name': 'Test Representative',
+                     'email': 'rep@example.org', 'verified': 'true'}
+            issue = url + '/invitations'
+            self.assertIn('尚无正式公会协议', self.client.get(url).text)
+            self.assertEqual(self.client.post(issue, data=personal).status_code, 409)
+            self.assertEqual(self.client.post(issue, data=guild).status_code, 409)
+            self.assertEqual(self.client.post(intake + '/13', data={'csrf': self.csrf, 'action': 'approve'}).status_code, 303)
+            with sqlite3.connect(self.path) as db:
+                notice = db.execute('SELECT content FROM chat_messages WHERE receiver_id = 5678').fetchone()[0]
+                self.assertIn('private ChatStar link', notice)
+                self.assertNotIn('Become a Host', notice)
+            self.assertIn('发起网页签约', self.client.get('/admin/host-settlement?search=5678').text)
+            self.assertEqual(self.client.post(issue, data=personal | {'csrf': 'bad'}).status_code, 403)
+            response = self.client.post(issue, data=personal)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn('contact2@example.org', response.text)
+            self.assertNotIn('ignored@example.org', response.text)
+            token = re.search(r'host-signing#([A-Za-z0-9_-]{43})', response.text)[1]
+            self.assertEqual(response.headers['cache-control'], 'no-store')
+            self.assertEqual(self.client.post(issue, data=personal).status_code, 409)
+            with sqlite3.connect(self.path) as db:
+                key, stored, version, snap = db.execute('SELECT id, token_digest, agreement_version, agreement_body '
+                    'FROM host_signing_invitations').fetchone()
+                self.assertEqual((stored, version, snap), (hashlib.sha256(token.encode()).hexdigest(), 'v1', body))
+            record = self.client.get(issue + '/' + key)
+            self.assertIn('待签', record.text)
+            self.assertIn('&lt;script&gt;', record.text)
+            self.assertNotIn(token, record.text)
+            self.assertEqual(self.client.post(issue + '/' + key + '/revoke', data={'csrf': self.csrf}).status_code, 303)
+            self.assertIn('已撤销', self.client.get(issue + '/' + key).text)
+            self.assertEqual(self.client.post(issue, data=personal).status_code, 200)
+
+            version = {'csrf': self.csrf, 'version': 'guild-v1', 'body': 'Approved fixture text'}
+            publish = url + '/guild-agreement'
+            self.assertEqual(self.client.post(publish, data=version).status_code, 422)
+            version['confirmed'] = 'true'
+            self.assertEqual(self.client.post(publish, data=version).status_code, 303)
+            with sqlite3.connect(self.path) as db:
+                self.assertEqual(db.execute('SELECT version FROM guild_signing_agreements').fetchall(), [('agency-v1',)])
+            self.assertEqual(self.client.post(publish, data=version).status_code, 409)
+            self.assertEqual(self.client.post(issue, data=guild).status_code, 200)
+            self.assertEqual(self.client.post(publish, data=version | {'version': 'guild-v2', 'body': 'Approved fixture text v2'}).status_code, 303)
+            self.assertIn('协议已更新', self.client.get(url).text)
+            with sqlite3.connect(self.path) as db:
+                self.assertEqual(db.execute('SELECT version FROM guild_signing_agreements ORDER BY id').fetchall(),
+                                 [('agency-v1',), ('agency-v2',)])
+
+            with sqlite3.connect(self.path) as db:
+                db.execute('INSERT INTO host_agreement_acceptances VALUES (?, ?, ?, ?, ?)', (13, 5678, 'v1', digest, '2026-04-01'))
+                db.execute("UPDATE host_applications SET paypal_email='usd@example.org', paypal_agreement_version='v1' WHERE account_id=13")
+            activate = {'csrf': self.csrf, 'action': 'activate', 'verified': 'true', 'paypal_email': 'usd@example.org'}
+            self.assertEqual(self.client.post(intake + '/13', data=activate).status_code, 409)
+            with sqlite3.connect(self.path) as db:
+                db.execute('''UPDATE host_signing_invitations SET verified_at='2026-04-01', signed_at='2026-04-01',
+                    signed_name='Test Name', signed_paypal_email='usd@example.org', consent_version='v1', consent_text='Test consent'
+                    WHERE kind='personal' AND revoked_at IS NULL''')
+            self.assertIn('查看网页签署记录', self.client.get('/admin/host-settlement?search=5678').text)
+            self.assertEqual(self.client.post(intake + '/13', data=activate).status_code, 303)
+            with sqlite3.connect(self.path) as db:
+                self.assertEqual(db.execute('SELECT status FROM host_applications WHERE account_id=13').fetchone(), ('active',))
+                self.assertEqual(db.execute('SELECT is_anchor, balance FROM app_users WHERE id=13').fetchone(), (1, 900))
+
+    def test_email_intake_with_legacy_recruitment_closed_uses_existing_activation_flow(self):
+        portal = '/admin/host-settlement'
+        intake = portal + '/applications/email'
+        form = self._email_intake()
+        with sqlite3.connect(self.path) as db:
+            db.execute('UPDATE host_settlement_config SET recruiting = FALSE')
+            db.execute('INSERT INTO app_users (id, user_id, is_review, is_anchor, is_real, balance) '
+                       'VALUES (13, 5678, 0, 0, 0, 900)')
+        self.assertIn('录入邮件申请', self.client.get(portal).text)
+        self.assertEqual(self.client.post(intake, data=form | {'csrf': 'bad'}).status_code, 403)
+        self.assertEqual(self.client.post(intake, data=form | {'contact_email': 'not-mail'}).status_code, 422)
+        self.assertEqual(self.client.post(intake, data=form | {'user_id': 999}).status_code, 404)
+        self.assertEqual(self.client.post(intake, data=form | {'user_id': 1234}).status_code, 409)
+        result = self.client.post(intake, data=form)
+        self.assertEqual(result.status_code, 303)
+        self.assertEqual(result.headers['location'], portal + '?tab=applications&search=5678')
+        self.assertEqual(self.client.post(intake, data=form).status_code, 409)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT user_id, country, languages, contact_email, status, reviewed_by, '
+                                        'paypal_email, paypal_agreement_version FROM host_applications WHERE account_id = 13').fetchone(),
+                             (5678, 'Philippines', 'English, Filipino', 'contact2@example.org', 'pending', 'test-admin', None, None))
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM host_agreement_acceptances').fetchone(), (0,))
+
+        path = portal + '/applications/13'
+        data = {'csrf': self.csrf, 'action': 'activate', 'verified': 'true', 'paypal_email': 'usd@example.org'}
+        self.assertEqual(self.client.post(path, data=data).status_code, 409)
+        self.assertEqual(self.client.post(path, data={'csrf': self.csrf, 'action': 'approve'}).status_code, 303)
+        self.assertEqual(self.client.post(path, data=data).status_code, 409)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT is_anchor, is_real, balance FROM app_users WHERE id = 13').fetchone(), (0, 0, 900))
+            self.assertEqual(db.execute('SELECT status FROM host_applications WHERE account_id = 13').fetchone(), ('approved',))
+            notice, replay = db.execute('SELECT content, replay_on_reconnect FROM chat_messages WHERE receiver_id = 5678').fetchone()
+            self.assertIn('Contact ChatStar operations', notice)
+            self.assertEqual(replay, 1)
+            db.execute("INSERT INTO host_agreement_acceptances VALUES (13, 5678, 'v1', 'digest-v1', '2026-04-01')")
+            db.execute("UPDATE host_applications SET paypal_email = 'usd@example.org', paypal_agreement_version = 'v1' WHERE account_id = 13")
+        self.assertEqual(self.client.post(path, data=data | {'verified': 'false'}).status_code, 409)
+        self.assertEqual(self.client.post(path, data=data).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT user_id, is_anchor, is_real, balance FROM app_users WHERE id = 13').fetchone(), (5678, 1, 1, 900))
+            self.assertEqual(db.execute('SELECT status, host_account_id FROM host_applications WHERE account_id = 13').fetchone(), ('active', None))
+
+    def test_email_intake_reopens_rejected_record_without_reusing_paypal(self):
+        intake = '/admin/host-settlement/applications/email'
+        form = self._email_intake() | {'user_id': 1234}
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE host_applications SET status = 'rejected', rejection_reason = 'Old reason', paypal_agreement_version = 'v1'")
+            db.execute('INSERT INTO app_black_white_user (user_id, status) VALUES (1234, 1)')
+        self.assertEqual(self.client.post(intake, data=form).status_code, 409)
+        with sqlite3.connect(self.path) as db:
+            db.execute('DELETE FROM app_black_white_user')
+        self.assertEqual(self.client.post(intake, data=form).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT status, rejection_reason, paypal_email, paypal_agreement_version '
+                                        'FROM host_applications WHERE account_id = 12').fetchone(), ('pending', None, None, None))
 
     def _guild_form(self):
         with sqlite3.connect(self.path) as db:
@@ -115,7 +266,8 @@ class HostSettlementAdminTest(unittest.TestCase):
         html = self.client.get(path).text
         self.assertIn('id="member-split-fields" hidden disabled', html)
         self.assertIn('id="member-new-fields" hidden disabled', html)
-        self.assertIn('本后台不生成合同', html)
+        self.assertIn('公会代表的网页签约凭证不能替代主播本人的加入确认', html)
+        self.assertEqual(self.client.post(path + '/members', data={**form, 'contract_reference': 'CS-' + 'A' * 32}).status_code, 422)
         self.assertEqual(self.client.post(path + '/members', data={**form, 'onboarding': 'new'}).status_code, 409)
         self.assertEqual(self.client.post(path + '/members', data={**form, 'contract_reference': '  '}).status_code, 422)
         self.assertEqual(self.client.post(path + '/members', data=form).status_code, 303)
@@ -202,7 +354,7 @@ class HostSettlementAdminTest(unittest.TestCase):
     def test_configuration_form_keeps_existing_values_and_can_save(self):
         path = '/admin/host-settlement'
         html = self.client.get(path).text
-        self.assertIn('招募与结算配置', html)
+        self.assertIn('入驻与结算配置', html)
         self.assertIn('value="1000"', html)
         self.assertIn('role="switch"', html)
         self.assertEqual(self.client.post(path + '/config', data={
@@ -280,13 +432,13 @@ class HostSettlementAdminTest(unittest.TestCase):
         self.assertEqual(self.client.post(endpoint + '/publish', data={**publish_form, 'csrf': 'wrong'}).status_code, 403)
         self.assertEqual(self.client.post(endpoint + '/publish', data=publish_form).status_code, 303)
         self.assertEqual(self.client.post(endpoint + '/publish', data=publish_form).status_code, 409)
-        self.assertIn('查看已发布 v2', self.client.get(endpoint).text)
+        self.assertIn('查看已发布 host-v2', self.client.get(endpoint).text)
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute('SELECT version, body, sha256 FROM host_agreements').fetchall(), [('v2', second, digest)])
-            self.assertEqual(db.execute('SELECT COUNT(*) FROM host_agreement_acceptances').fetchone(), (0,))
+            self.assertEqual(db.execute('SELECT version, body, sha256 FROM host_agreements').fetchall(), [('v1', 'Test agreement', 'digest-v1'), ('host-v2', second, digest)])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM host_agreement_acceptances').fetchone(), (1,))
             self.assertEqual(db.execute('SELECT agreement_version, agreement_draft, recruiting, diamonds_per_usd, '
                                         'call_share_bps, gift_share_bps FROM host_settlement_config').fetchone(),
-                             ('v2', None, 1, 1000, 4500, 6000))
+                             ('host-v2', None, 1, 1000, 4500, 6000))
             self.assertEqual(db.execute('SELECT status FROM host_applications').fetchone(), ('approved',))
             self.assertEqual(db.execute('SELECT usd_micros FROM host_earnings WHERE id=1').fetchone(), (50000,))
 
@@ -303,7 +455,7 @@ class HostSettlementAdminTest(unittest.TestCase):
             'csrf': self.csrf, 'draft_digest': digest,
         }).status_code, 303)
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute('SELECT agreement_version, recruiting FROM host_settlement_config').fetchone(), ('v1', 0))
+            self.assertEqual(db.execute('SELECT agreement_version, recruiting FROM host_settlement_config').fetchone(), ('host-v1', 0))
 
     def test_earnings_tab_preserves_search_on_pagination_and_renders_reversal(self):
         path = '/admin/host-settlement'
@@ -352,13 +504,13 @@ class HostSettlementAdminTest(unittest.TestCase):
         self.assertEqual(self.client.post(path, data=data).status_code, 409)  # PayPal not confirmed after signing.
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE host_applications SET paypal_agreement_version = 'v1'")
-            db.execute("INSERT INTO host_agreements (version, sha256) VALUES ('v2', 'digest-v2')")
-            db.execute("UPDATE host_settlement_config SET agreement_version = 'v2'")
+            db.execute("INSERT INTO host_agreements (version, sha256) VALUES ('host-v2', 'digest-v2')")
+            db.execute("UPDATE host_settlement_config SET agreement_version = 'host-v2'")
         self.assertEqual(self.client.post(path, data=data).status_code, 409)  # Signing v1 does not authorize v2.
-        self.assertIn('等待主播在 App 签署 v2', self.client.get(portal).text)
+        self.assertIn('等待主播在网页签署 host-v2', self.client.get(portal).text)
         with sqlite3.connect(self.path) as db:
-            db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'v2', 'digest-v2', '2026-04-02')")
-            db.execute("UPDATE host_applications SET paypal_agreement_version = 'v2'")
+            db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'host-v2', 'digest-v2', '2026-04-02')")
+            db.execute("UPDATE host_applications SET paypal_agreement_version = 'host-v2'")
         page = self.client.get(portal).text
         self.assertIn('开通付费接单', page)
         self.assertIn('2026-04-02 08:00:00 (UTC+8)', page)
@@ -414,7 +566,7 @@ class HostSettlementAdminTest(unittest.TestCase):
                              ('rejected', reason))
             self.assertEqual(db.execute('SELECT sender_id, receiver_id, msg_type, content, replay_on_reconnect, '
                                         'is_delivered FROM chat_messages').fetchall(), [
-                (999999, 1234, 'text', f'你的主播申请未通过。可在 App 的「成为主播」页面查看审核结果。\n\n拒绝原因：{reason}', 1, 0),
+                (999999, 1234, 'text', f'你的主播申请未通过。\n\n拒绝原因：{reason}', 1, 0),
             ])
 
     def test_reject_without_reason_still_notifies_the_applicant(self):
@@ -443,15 +595,15 @@ class HostSettlementAdminTest(unittest.TestCase):
         self.assertEqual(self.client.post(path, data=fields | {'verified': 'false'}).status_code, 409)
         self.assertEqual(self.client.post(path, data=fields | {'paypal_email': 'stale@example.org'}).status_code, 409)
         with sqlite3.connect(self.path) as db:
-            db.execute("INSERT INTO host_agreements (version, sha256) VALUES ('v2', 'digest-v2')")
-            db.execute("UPDATE host_settlement_config SET agreement_version = 'v2'")
+            db.execute("INSERT INTO host_agreements (version, sha256) VALUES ('host-v2', 'digest-v2')")
+            db.execute("UPDATE host_settlement_config SET agreement_version = 'host-v2'")
         self.assertEqual(self.client.post(path, data=fields).status_code, 409)
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute('SELECT status FROM host_applications').fetchall(), [('pending',)])
             self.assertEqual(db.execute('SELECT COUNT(*) FROM app_users').fetchone(), (1,))
             self.assertEqual(db.execute('SELECT COUNT(*) FROM chat_messages').fetchone(), (0,))
-            db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'v2', 'digest-v2', '2026-04-03')")
-            db.execute("UPDATE host_applications SET paypal_agreement_version = 'v2'")
+            db.execute("INSERT INTO host_agreement_acceptances VALUES (12, 1234, 'host-v2', 'digest-v2', '2026-04-03')")
+            db.execute("UPDATE host_applications SET paypal_agreement_version = 'host-v2'")
         for _ in range(2):
             self.assertEqual(self.client.post(path, data=fields).status_code, 303)
         with sqlite3.connect(self.path) as db:

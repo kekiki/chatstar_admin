@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
+from host_signing_config import public_signing_url
 from models.message import ChatMessage, SYSTEM_USER_ID
 from routers.auth import require_login
 from tools import get_page_params
@@ -30,6 +31,11 @@ SHARE_PERCENT = re.compile(r'(?:[0-9]{1,3}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})')
 AGREEMENT_MAX_BYTES = 100_000
 AGREEMENT_URL = '/admin/host-settlement/agreement'
 REJECTION_REASON_MAX = 500
+WEB_SIGNATURE_LOOKUP = """SELECT s.id FROM host_signing_invitations s
+    WHERE s.kind = 'personal' AND s.subject_id = a.account_id AND s.user_id = a.user_id
+      AND s.email = a.contact_email AND s.agreement_version = g.version AND s.agreement_sha256 = g.sha256
+      AND s.signed_paypal_email = a.paypal_email AND s.signed_at IS NOT NULL
+    ORDER BY s.signed_at DESC LIMIT 1"""
 
 
 def usd(cents):
@@ -139,13 +145,19 @@ async def index(request: Request, admin: Admin, db: DB,
         agreement_version
         FROM host_settlement_config WHERE id = 1''')
     limit = {'offset': (page - 1) * 50, 'search': search}
+    web_signing = bool(public_signing_url())
+    h5_record = "NULL"
+    if web_signing:
+        connection = await db.connection()
+        if await connection.run_sync(lambda conn: inspect(conn).has_table('host_signing_invitations')):
+            h5_record = WEB_SIGNATURE_LOOKUP
     guild_labels = ("(SELECT g.name FROM host_guild_memberships m JOIN host_guilds g ON g.id = m.guild_id "
                     "WHERE m.host_account_id = COALESCE(a.host_account_id, a.account_id) AND m.ended_at IS NULL)"
                     if await guild_schema_ready(db) else 'NULL')
     queries = {
         'applications': f'''SELECT a.*, u.nickname, h.nickname AS host_nickname, {guild_labels} AS guild_name,
             accepted.version AS signed_version, accepted.accepted_at AS signed_at,
-            accepted.sha256 AS signed_sha256 FROM host_applications a
+            accepted.sha256 AS signed_sha256, ({h5_record}) AS web_signature_id FROM host_applications a
             LEFT JOIN host_settlement_config c ON c.id = 1
             LEFT JOIN host_agreements g ON g.version = c.agreement_version
             LEFT JOIN host_agreement_acceptances accepted ON accepted.account_id = a.account_id
@@ -174,7 +186,7 @@ async def index(request: Request, admin: Admin, db: DB,
         records = (await db.execute(text(queries[tab] + ' LIMIT :page_size OFFSET :offset'), {**limit, 'page_size': page_size})).mappings().all()
     return templates.TemplateResponse(request, 'host_settlement.html', {
         'active_menu': 'host-settlement', 'tab': tab, 'page': page, 'search': search,
-        'records': records, 'config': config, 'csrf': csrf_token(request),
+        'records': records, 'config': config, 'csrf': csrf_token(request), 'web_signing': web_signing,
         'page_data': {'page': page, 'page_size': page_size,
                       'page_size_value': 'all' if page_size is None else str(page_size),
                       'total': total, 'total_pages': total_pages},
@@ -229,13 +241,18 @@ async def publish_agreement(request: Request, admin: Admin, db: DB, csrf: str = 
     if body == state['published_body']:
         raise HTTPException(409, '草稿与已发布正文一致，无需重新发布')
     current = state['agreement_version']
-    number = int(current[1:]) + 1 if current else 1
+    # New personal agreements are explicitly namespaced. Keep accepting the
+    # legacy ``vN`` value already stored in old databases, but never publish a
+    # new unprefixed version.
+    match = re.fullmatch(r'(?:host-)?v([1-9][0-9]{0,7})', current or '')
+    if current and not match:
+        raise HTTPException(409, '当前个人协议版本号无效，请先修正数据库中的版本号')
+    number = int(match.group(1)) + 1 if match else 1
     if number > 99_999_999:
         raise HTTPException(409, '协议版本号已达上限')
-    version = f'v{number}'
-    # Only retain consent for the current agreement. Do not touch applications, payments or split settings.
-    await db.execute(text('DELETE FROM host_agreement_acceptances'))
-    await db.execute(text('DELETE FROM host_agreements'))
+    version = f'host-v{number}'
+    # Agreement versions and acceptances are immutable audit history. The config points
+    # at the new current version; existing hosts and historical signatures stay intact.
     await db.execute(text('''INSERT INTO host_agreements (version, body, sha256, published_at)
         VALUES (:version, :body, :digest, :published_at)'''),
         {'version': version, 'body': body, 'digest': draft_digest, 'published_at': now()})
@@ -306,6 +323,55 @@ def notify_applicant(db, user_id, content):
                        replay_on_reconnect=True))
 
 
+@router.post('/applications/email')
+async def record_email_application(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
+                                   user_id: int = Form(..., ge=1, le=2_147_483_647),
+                                   country: str = Form(..., max_length=80),
+                                   languages: str = Form(..., max_length=120),
+                                   contact_email: str = Form(..., max_length=254)):
+    check_csrf(request, csrf)
+    country, languages, contact_email = country.strip(), languages.strip(), contact_email.strip()
+    if any(len(value) < 2 or re.search(r'[\x00-\x1f\x7f]', value) for value in (country, languages)):
+        raise HTTPException(422, '请填写有效的服务地区和语言')
+    if not re.fullmatch(r'[^\s@<>\x00-\x1f\x7f]+@[^\s@<>\x00-\x1f\x7f]+\.[^\s@<>\x00-\x1f\x7f]+', contact_email):
+        raise HTTPException(422, '请填写有效的联系邮箱')
+
+    # Match App submissions and role changes: lock the user before touching
+    # the application, including when it doesn't exist yet.
+    if db.get_bind().dialect.name == 'sqlite':
+        await db.execute(text('UPDATE app_users SET is_anchor = is_anchor WHERE user_id = :uid'), {'uid': user_id})
+    user = await row(db, 'SELECT id, is_anchor, is_review FROM app_users WHERE user_id = :uid' + lock(db), uid=user_id)
+    if user is None:
+        raise HTTPException(404, '用户 ID 不存在，请先向申请人确认')
+    account_id = user['id']
+    if user['is_anchor'] or user['is_review'] or await row(db, '''SELECT id FROM app_black_white_user
+            WHERE user_id = :uid AND status IN (0, 1) LIMIT 1''', uid=user_id):
+        raise HTTPException(409, '不能为现有主播、审核账号或黑名单账号录入新申请')
+    if await row(db, '''SELECT account_id FROM host_applications
+            WHERE host_account_id = :id OR host_user_id = :uid LIMIT 1''', id=account_id, uid=user_id):
+        raise HTTPException(409, '该用户已经绑定到主播入驻记录')
+    previous = await row(db, '''SELECT user_id, status, host_account_id, host_user_id FROM host_applications
+        WHERE account_id = :id''' + lock(db), id=account_id)
+    if previous and (previous['user_id'] != user_id or previous['host_account_id'] is not None
+                     or previous['host_user_id'] is not None or previous['status'] not in ('rejected', 'withdrawn')):
+        raise HTTPException(409, '已有入驻记录，请在列表中处理，不能重复录入')
+
+    values = dict(id=account_id, uid=user_id, country=country, languages=languages,
+                  email=contact_email, now=now(), admin=admin)
+    if previous:
+        await db.execute(text('''UPDATE host_applications SET country = :country, languages = :languages,
+            contact_email = :email, status = 'pending', updated_at = :now, reviewed_by = :admin,
+            rejection_reason = NULL, paypal_email = NULL, paypal_agreement_version = NULL
+            WHERE account_id = :id AND user_id = :uid'''), values)
+    else:
+        await db.execute(text('''INSERT INTO host_applications
+            (account_id, user_id, country, languages, contact_email, status, updated_at, reviewed_by)
+            VALUES (:id, :uid, :country, :languages, :email, 'pending', :now, :admin)'''), values)
+    # Email intake never signs an agreement or records PayPal on the applicant's behalf.
+    await db.commit()
+    return RedirectResponse(f'/admin/host-settlement?tab=applications&search={user_id}', status_code=303)
+
+
 @router.post('/applications/{account_id}')
 async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: str = Form(...),
                  action: Literal['approve', 'reject', 'activate', 'pause', 'resume'] = Form(...),
@@ -330,7 +396,7 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
         return redirect('applications')  # Idempotent after successful provisioning.
     if app['status'] != before:
         raise HTTPException(409, '申请状态已变化，请刷新后重试')
-    # Only applications submitted by the old form go through legacy pre-approval.
+    # Email intake and legacy applications without PayPal consent require two steps.
     one_step = action == 'approve' and app['paypal_agreement_version'] is not None
     provisioning = one_step or action == 'activate'
     if provisioning:
@@ -355,6 +421,15 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
                     WHERE s.account_id = :id AND s.user_id = :user_id AND s.version = :version''',
                              id=account_id, user_id=app['user_id'], version=version):
                 raise HTTPException(409, '申请未签署当前版本合作协议，请联系申请人确认')
+            if action == 'activate' and public_signing_url():
+                connection = await db.connection()
+                if not await connection.run_sync(lambda conn: inspect(conn).has_table('host_signing_invitations')):
+                    raise HTTPException(503, '请先升级 API 数据库，再使用网页签约')
+                signature = await row(db, f'''SELECT ({WEB_SIGNATURE_LOOKUP}) AS signature_id
+                        FROM host_applications a JOIN host_agreements g ON g.version = :version
+                        WHERE a.account_id = :id''', version=version, id=account_id)
+                if not signature or not signature['signature_id']:
+                    raise HTTPException(409, '尚无适用的网页签约记录，请发送当前版本的网页签约邀请')
             if app['paypal_agreement_version'] != version:
                 raise HTTPException(409, 'PayPal 收款确认与当前版本协议不一致，请联系申请人确认')
         guild = action == 'resume' and await guild_member(db, app['host_account_id'] or account_id)
@@ -383,9 +458,22 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
         elif app['host_account_id'] is None:
             await db.execute(text('UPDATE app_users SET is_anchor = TRUE, is_real = TRUE WHERE id = :id'),
                              {'id': account_id})
+    if action == 'approve' and not one_step:
+        if public_signing_url():
+            notice = ('你的主播申请已通过初审。请留意联系邮箱，ChatStar 会发送专属签约链接。你可以在手机或电脑网页完成签署。'
+                      if is_chinese else 'Your host application passed the initial review. Check your contact email '
+                      'for a private ChatStar link to sign in your browser.')
+        else:
+            notice = ('你的主播申请已通过初审。请联系运营获取网页签约链接，再在手机或电脑网页完成签署。'
+                      if is_chinese else 'Your host application passed the initial review. Contact ChatStar operations '
+                      'for your private web signing link and complete signing in a browser.')
+        notify_applicant(db, app['user_id'], notice)
     if action == 'reject':
-        content = ('你的主播申请未通过。可在 App 的「成为主播」页面查看审核结果。' if is_chinese else
-                   'Your host application was not approved. Open Become a Host in the app to view the result.')
+        if public_signing_url():
+            content = '你的主播申请未通过。' if is_chinese else 'Your host application was not approved.'
+        else:
+            content = ('你的主播申请未通过。' if is_chinese else
+                       'Your host application was not approved.')
         if reason:
             content += ('\n\n拒绝原因：' if is_chinese else '\n\nReason: ') + reason
         notify_applicant(db, app['user_id'], content)

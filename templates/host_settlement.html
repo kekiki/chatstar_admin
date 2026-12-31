@@ -3,7 +3,7 @@
 {% block content %}
 {% set settlement_url = '/admin/host-settlement' %}
 {% set tabs = {
-    'applications': ('申请列表', '审核入驻申请并管理主播的付费接单权限。'),
+    'applications': ('入驻记录', '处理邮件申请和历史记录，管理主播的付费接单权限。'),
     'payouts': ('付款清单', '按月核对 USD 账单，登记 PayPal 付款结果及实际手续费。'),
     'earnings': ('收入与退款冲正', '查看通话、礼物分成和已登记的退款冲正。')
 } %}
@@ -45,8 +45,8 @@
 
 <div class="host-settlement">
     <header class="mb-3">
-        <h2 class="mb-1">主播招募与 PayPal 月结</h2>
-        <p class="text-body-secondary mb-0">管理主播入驻、收入分成和每月付款。</p>
+        <h2 class="mb-1">主播入驻与结算</h2>
+        <p class="text-body-secondary mb-0">管理主播入驻、收入分成和 PayPal 月结。 <a href="/admin/host-settlement/signing">网页签约</a></p>
     </header>
 
     {% if not config %}
@@ -58,7 +58,7 @@
         <section class="col-lg-7" aria-labelledby="settlement-config-title">
             <div class="card h-100">
                 <div class="card-body">
-                    <h3 class="h5 mb-3" id="settlement-config-title">招募与结算配置</h3>
+                    <h3 class="h5 mb-3" id="settlement-config-title">入驻与结算配置</h3>
                     <form action="{{ settlement_url }}/config" method="post">
                         {{ token() }}
                         <div class="form-check form-switch mb-3">
@@ -66,11 +66,15 @@
                                    name="recruiting" value="true" aria-describedby="settlement-recruiting-help"
                                    {% if config.agreement_version and config.recruiting %}checked{% endif %}
                                    {% if not config.agreement_version %}disabled{% endif %}>
-                            <label for="settlement-recruiting" class="form-check-label fw-semibold">接收新的主播申请</label>
-                            <div id="settlement-recruiting-help" class="form-text">{% if config.agreement_version %}
-                                App 当前展示 <a href="https://chatstarapp.xyz/host-agreement/" target="_blank" rel="noopener">合作协议 {{ config.agreement_version }}</a>。
-                                {% else %}尚未发布合作协议，App 暂不接收新申请。{% endif %}
-                                <a href="{{ settlement_url }}/agreement">编辑与发布协议</a>
+                            <label for="settlement-recruiting" class="form-check-label fw-semibold">接收旧版 App 内申请</label>
+                            <div id="settlement-recruiting-help" class="form-text">
+                                仅控制旧版 App 的新申请，不影响邮件录入、已提交的申请或结算。新版通过官网邮箱联系。
+                            </div>
+                            <div class="form-text">
+                                {% if config.agreement_version %}
+                                当前 <a href="https://chatstarapp.xyz/host-agreement/" target="_blank" rel="noopener">合作协议 {{ config.agreement_version }}</a>。
+                                {% else %}尚未发布合作协议。{% endif %}
+                                <a href="{{ settlement_url }}/signing">协议管理（编辑与发布协议）</a>
                             </div>
                         </div>
                         <div class="form-check form-switch mb-3">
@@ -185,7 +189,35 @@
             </form>
         </div>
 
-        {% if tab == 'payouts' %}
+        {% if tab == 'applications' and config %}
+        <details class="border rounded mx-3 mb-3 px-3 py-2">
+            <summary class="fw-semibold">录入邮件申请</summary>
+            <p class="small text-body-secondary mt-2 mb-2">
+                将从 <a href="https://chatstarapp.xyz/partnerships/#hosts" target="_blank" rel="noopener noreferrer">官网招募页</a>
+                收到的个人主播申请关联到现有用户 ID。录入后进入待审核，不会开通身份或代签协议。公会成员请在公会结算中处理。
+            </p>
+            <form class="row g-2 align-items-end mb-2" method="post" action="{{ settlement_url }}/applications/email">
+                {{ token() }}
+                <div class="col-sm-6 col-lg-2">
+                    <label for="email-application-user" class="form-label small mb-1">用户 ID</label>
+                    <input class="form-control" type="number" id="email-application-user" name="user_id" min="1" max="2147483647" required>
+                </div>
+                <div class="col-sm-6 col-lg-3">
+                    <label for="email-application-country" class="form-label small mb-1">服务国家或地区</label>
+                    <input class="form-control" id="email-application-country" name="country" minlength="2" maxlength="80" required>
+                </div>
+                <div class="col-sm-6 col-lg-3">
+                    <label for="email-application-languages" class="form-label small mb-1">服务语言</label>
+                    <input class="form-control" id="email-application-languages" name="languages" minlength="2" maxlength="120" required>
+                </div>
+                <div class="col-sm-6 col-lg-3">
+                    <label for="email-application-contact" class="form-label small mb-1">联系邮箱</label>
+                    <input class="form-control" type="email" id="email-application-contact" name="contact_email" maxlength="254" required>
+                </div>
+                <div class="col-auto"><button class="btn btn-primary" type="submit">录入</button></div>
+            </form>
+        </details>
+        {% elif tab == 'payouts' %}
         <div class="alert alert-primary small py-2 mx-3 mb-3">
             <strong>付款前请核对：</strong>在 PayPal 以 USD 按账单发全额。如果 PayPal 已从主播收款中扣除手续费，请勿重复扣减。确认付款成功后再登记交易号。
             <div>退出结算不设 $10 门槛。收款异常或手续费可能吃掉全部余额时，先联系主播并标为「待处理」，不要清零或登记已付款。</div>
@@ -245,13 +277,18 @@
                             <div class="settlement-action">
                                 {% if r.status == 'approved' and not config.agreement_version %}
                                 <span class="text-body-secondary">等待公布合作协议</span>
+                                {% elif r.status == 'approved' and web_signing and not r.web_signature_id %}
+                                <a class="btn btn-outline-primary btn-sm" href="/admin/host-settlement/signing?user_id={{ r.user_id }}">发起网页签约</a>
                                 {% elif r.status == 'approved' and r.signed_version != config.agreement_version %}
-                                <span class="text-body-secondary">等待主播在 App 签署 {{ config.agreement_version }}</span>
+                                <span class="text-body-secondary">等待主播在网页签署 {{ config.agreement_version }}</span>
                                 {% elif r.status == 'pending' and r.paypal_agreement_version and (r.signed_version != config.agreement_version or r.paypal_agreement_version != config.agreement_version or not r.paypal_email) %}
-                                <div class="text-body-secondary">协议或收款资料不再有效，请联系申请人撤回后重新提交。</div>
+                                <div class="text-body-secondary">旧申请的协议或收款资料已失效。请联系申请人撤回，再通过邮件流程重新建档。</div>
                                 {% elif (r.status in ('approved', 'paused') and not r.paypal_email) or (r.status == 'approved' and r.paypal_agreement_version != config.agreement_version) %}
-                                <span class="text-body-secondary">等待主播在 App 填写 PayPal 邮箱</span>
+                                <span class="text-body-secondary">等待主播在网页确认 PayPal 收款邮箱</span>
                                 {% elif r.status in ('pending', 'approved', 'active', 'paused') %}
+                                {% if r.web_signature_id %}
+                                <a class="small d-inline-block mb-2" href="/admin/host-settlement/signing/invitations/{{ r.web_signature_id }}">查看网页签署记录</a>
+                                {% endif %}
                                 <form action="{{ settlement_url }}/applications/{{ r.account_id }}" method="post">
                                     {{ token() }}
                                     {% if r.status == 'pending' %}
@@ -262,7 +299,7 @@
                                         <label class="form-check-label" for="verify-{{ r.account_id }}">已核验 18+、本人身份和 PayPal 收款账户</label>
                                     </div>
                                     {% endif %}
-                                    <button type="submit" class="btn btn-primary btn-sm" name="action" value="approve">{{ '通过并开通' if r.paypal_agreement_version else '初审通过（旧申请）' }}</button>
+                                    <button type="submit" class="btn btn-primary btn-sm" name="action" value="approve">{{ '通过并开通' if r.paypal_agreement_version else '初审通过并通知' }}</button>
                                     {% elif r.status == 'active' %}
                                     <button type="submit" class="btn btn-outline-secondary btn-sm" name="action" value="pause">暂停接单</button>
                                     {% else %}
@@ -283,7 +320,7 @@
                                         <label for="reject-{{ r.account_id }}" class="form-label mb-1">拒绝原因（选填）</label>
                                         <textarea class="form-control form-control-sm mb-1" id="reject-{{ r.account_id }}"
                                                   name="rejection_reason" maxlength="{{ rejection_reason_max }}" rows="3"></textarea>
-                                        <div class="form-text mb-2">申请人会收到系统消息，也可在 App 查看填写的原因。</div>
+                                        <div class="form-text mb-2">申请人会收到系统消息，可联系运营了解填写的原因。</div>
                                         <button type="submit" class="btn btn-outline-danger btn-sm" name="action" value="reject">确认拒绝并通知</button>
                                     </form>
                                 </details>
@@ -308,7 +345,7 @@
                             </div>
                         </td>
                     </tr>
-                    {% else %}{{ empty_row(4, '暂无主播申请') }}{% endfor %}
+                    {% else %}{{ empty_row(4, '暂无主播入驻记录') }}{% endfor %}
                 </tbody>
                 {% elif tab == 'payouts' %}
                 <thead class="table-dark">

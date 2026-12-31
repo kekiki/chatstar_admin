@@ -124,6 +124,8 @@ async def start_membership(request: Request, admin: Admin, db: DB, csrf: str = F
     reference = contract_reference.strip()
     if not verified or not reference:
         raise HTTPException(422, '请核验主播本人、成年资格及主播同意，并填写可查证的已签合同编号或签署凭证编号')
+    if re.fullmatch(r'CS-[0-9A-F]{32}', reference, flags=re.IGNORECASE):
+        raise HTTPException(422, '个人主播或公会代表的网页签约凭证不能替代主播加入公会的凭证')
     commission_ready = await commission_schema_ready(db)
     commission_bps = None
     host_bps, host_email = 0, None

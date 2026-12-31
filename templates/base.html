@@ -1,178 +1,113 @@
+{% from '_ui.html' import icon, brand, symbols %}
+{% set groups = [
+    ('数据统计', 'grid', [('dashboard', '/admin/dashboard', '实时看板')]),
+    ('用户与主播', 'users', [
+        ('user', '/admin/user', '用户列表'), ('anchor', '/admin/anchor', '主播列表'),
+        ('host-settlement', '/admin/host-settlement', '主播入驻与结算'),
+        ('host-guilds', '/admin/host-settlement/guilds', '公会合作与分账'),
+        ('host-signing', '/admin/host-settlement/signing', '网页签约'),
+        ('black_white', '/admin/black_white', '黑白名单'), ('user_report', '/admin/user_report', '用户举报')]),
+    ('交易与记录', 'file', [
+        ('order', '/admin/order', '订单列表'), ('call_records', '/admin/call_records', '通话记录'),
+        ('gift_records', '/admin/gift_records', '送礼记录'), ('booking_records', '/admin/booking_records', '预约对账')]),
+    ('运营与资源', 'spark', [
+        ('ai_management', '/admin/ai_management', 'AI 管理'), ('party_management', '/admin/party', 'Party 与预录配置'), ('discovery_operations', '/admin/discovery_operations', '发现页运营位'),
+        ('new_user_rewards', '/admin/new_user_rewards', '新用户奖励'), ('task', '/admin/task', '任务配置'),
+        ('gift', '/admin/gift', '礼物配置'), ('media', '/admin/media', '媒体管理')]),
+    ('应用与支付', 'settings', [
+        ('app_list', '/admin/app_list', '应用列表'), ('app_config', '/admin/app_config', '应用配置'),
+        ('app_review', '/admin/app_review', '审核配置'), ('product', '/admin/product', '商品配置'),
+        ('payment_channels', '/admin/payment_channels', '支付渠道')])
+] %}
+{% set current = namespace(group='', title='管理后台') %}
+{% for group, _, items in groups %}
+    {% for key, _, title in items if key == active_menu %}
+        {% set current.group = group %}{% set current.title = title %}
+    {% endfor %}
+{% endfor %}
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>APP管理后台</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{{ current.title }}{% endblock %} · ChatStar 管理后台</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="/static/admin-ui.css" rel="stylesheet">
+    {% block styles %}{% endblock %}
     <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <style>
-        .toast-container {
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            z-index: 9999;
-        }
-        .toast-container .toast {
-            min-width: 280px;
-        }
-        .sidebar {
-            width: 240px;
-            background: #212529;
-            height: 100vh;
-            overflow-y: auto;
-            position: fixed;
-            top: 0;
-            left: 0;
-        }
-        .main-content {
-            margin-left: 240px;
-            padding: 20px;
-        }
-        .sidebar a {
-            color: #adb5bd;
-            padding: 12px 20px;
-            display: block;
-            text-decoration: none;
-        }
-        .sidebar a.active {
-            background: #0d6efd;
-            color: white;
-        }
-        .compact-table {
-            font-size: 0.82rem;
-        }
-        .compact-table th,
-        .compact-table td {
-            white-space: nowrap;
-            vertical-align: middle;
-            padding: 0.45rem 0.55rem;
-        }
-        .compact-table .ellipsis-cell {
-            max-width: 120px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-        .compact-table .small-cell {
-            max-width: 90px;
-        }
-        .compact-table .avatar-thumb img,
-        .compact-table .cover-thumb img {
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            object-fit: cover;
-        }
-        .compact-table .cover-thumb img {
-            border-radius: 0;
-        }
-        .compact-table .action-cell {
-            min-width: 120px;
-        }
-        .compact-table td:last-child .btn-sm,
-        .compact-table td:last-child .btn {
-            padding: 0.18rem 0.35rem;
-            font-size: 0.72rem;
-            line-height: 1.1;
-        }
-        .compact-table td:last-child .btn + .btn {
-            margin-left: 0.2rem;
-        }
-    </style>
-    <script>
-function showToast(msg, type) {
-    type = type || 'success';
-    var bgClass = type === 'error' ? 'bg-danger' : type === 'warning' ? 'bg-warning' : 'bg-success';
-    var icon = type === 'error' ? '&#10060;' : type === 'warning' ? '&#9888;&#65039;' : '&#9989;';
-    var id = 'toast-' + Date.now();
-    var html = '<div id="' + id + '" class="toast align-items-center text-white ' + bgClass + ' border-0" role="alert">' +
-        '<div class="d-flex"><div class="toast-body">' + icon + ' ' + msg + '</div>' +
-        '<button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div></div>';
-    $('.toast-container').append(html);
-    var toastEl = document.getElementById(id);
-    var toast = new bootstrap.Toast(toastEl, {delay: 2000});
-    toast.show();
-    $(toastEl).on('hidden.bs.toast', function() { $(this).remove(); });
-}
-
-function apiRequest(url, method, body, opts) {
-    opts = opts || {};
-    var fetchOpts = {method: method, headers: {'Content-Type': 'application/json'}};
-    if (body) fetchOpts.body = JSON.stringify(body);
-    return fetch(url, fetchOpts).then(function(res) {
-        if (res.status === 401) {
-            showToast('登录已过期，请重新登录', 'error');
-            setTimeout(function(){ window.location.href = '/login'; }, 1500);
-            return;
-        }
-        return res.json().then(function(data) {
-            if (res.ok && data.code === 200) {
-                if (opts.successMsg !== false) showToast(opts.successMsg || data.msg || '操作成功');
-                if (opts.onSuccess) opts.onSuccess(data);
-            } else {
-                var msg = data.msg || data.detail || '操作失败';
-                if (typeof data.detail === 'object' && data.detail.length) {
-                    msg = data.detail.map(function(d){ return d.msg || d.type; }).join('; ');
-                }
-                showToast(msg, 'error');
-                if (opts.onError) opts.onError(data);
-            }
-        });
-    }).catch(function(err) {
-        console.error(err);
-        showToast('网络错误，请稍后重试', 'error');
-    });
-}
-
-function setupModalEnter(modalId, submitBtnId) {
-    $('#' + modalId).on('keydown', function(e) {
-        if (e.key === 'Enter' && !$(e.target).is('textarea')) {
-            e.preventDefault();
-            $('#' + submitBtnId).click();
-        }
-    });
-}
-    </script>
+    <script src="/static/admin-ui.js"></script>
 </head>
 <body>
-<!-- 左侧侧边栏 -->
-<div class="sidebar">
-    <div class="p-3 text-white fs-5 border-bottom border-secondary">APP管理后台</div>
-    <a href="/admin/dashboard" class="{% if active_menu == 'dashboard' %}active{% endif %}">实时看板</a>
-    <a href="/admin/user" class="{% if active_menu == 'user' %}active{% endif %}">用户列表</a>
-    <a href="/admin/black_white" class="{% if active_menu == 'black_white' %}active{% endif %}">黑白名单</a>
-    <a href="/admin/user_report" class="{% if active_menu == 'user_report' %}active{% endif %}">用户举报</a>
-    <a href="/admin/host-settlement" class="{% if active_menu == 'host-settlement' %}active{% endif %}">主播招募与结算</a>
-    <a href="/admin/host-settlement/guilds" class="{% if active_menu == 'host-guilds' %}active{% endif %}">公会合作与分账</a>
-    <a href="/admin/anchor" class="{% if active_menu == 'anchor' %}active{% endif %}">主播列表</a>
-    <a href="/admin/ai_management" class="{% if active_menu == 'ai_management' %}active{% endif %}">AI 管理</a>
-    <a href="/admin/booking_records" class="{% if active_menu == 'booking_records' %}active{% endif %}">预约对账</a>
-    <a href="/admin/call_records" class="{% if active_menu == 'call_records' %}active{% endif %}">通话记录</a>
-    <a href="/admin/gift_records" class="{% if active_menu == 'gift_records' %}active{% endif %}">送礼记录</a>
-    <a href="/admin/order" class="{% if active_menu == 'order' %}active{% endif %}">订单列表</a>
-    <a href="/admin/app_list" class="{% if active_menu == 'app_list' %}active{% endif %}">应用列表</a>
-    <a href="/admin/app_review" class="{% if active_menu == 'app_review' %}active{% endif %}">审核配置</a>
-    <a href="/admin/new_user_rewards" class="{% if active_menu == 'new_user_rewards' %}active{% endif %}">新用户奖励</a>
-    <a href="/admin/product" class="{% if active_menu == 'product' %}active{% endif %}">商品配置</a>
-    <a href="/admin/payment_channels" class="{% if active_menu == 'payment_channels' %}active{% endif %}">支付渠道</a>
-    <a href="/admin/gift" class="{% if active_menu == 'gift' %}active{% endif %}">礼物配置</a>
-    <a href="/admin/media" class="{% if active_menu == 'media' %}active{% endif %}">媒体管理</a>
-    <a href="/admin/task" class="{% if active_menu == 'task' %}active{% endif %}">任务配置</a>
-    <a href="/admin/discovery_operations" class="{% if active_menu == 'discovery_operations' %}active{% endif %}">发现页运营位</a>
-    <a href="/admin/app_config" class="{% if active_menu == 'app_config' %}active{% endif %}">应用配置</a>
-    <div class="border-top border-secondary mt-3">
-        <a href="/logout">退出登录</a>
+{{ symbols() }}
+<a href="#admin-content" class="admin-skip-link">跳到主要内容</a>
+<div class="admin-shell">
+    <aside class="admin-nav offcanvas-lg offcanvas-start" id="adminNavigation" tabindex="-1" aria-label="后台导航">
+        <div class="admin-nav-head">
+            <a href="/admin/dashboard" class="admin-brand">{{ brand() }}</a>
+            <button type="button" class="admin-icon-button admin-nav-close d-lg-none" data-bs-dismiss="offcanvas" data-bs-target="#adminNavigation" aria-label="关闭导航">{{ icon('close') }}</button>
+        </div>
+        <nav class="admin-nav-groups" aria-label="后台菜单">
+            <div class="admin-nav-caption">工作台</div>
+            {% for group, glyph, items in groups %}
+            <details class="admin-nav-group"{% if current.group == group or (active_menu == 'dashboard' and loop.index0 == 1) %} open{% endif %}>
+                <summary>{{ icon(glyph) }}<span>{{ group }}</span>{{ icon('chevron', 'admin-group-chevron') }}</summary>
+                <ul class="admin-nav-links list-unstyled">
+                    {% for key, url, title in items %}
+                    <li><a href="{{ url }}"{% if active_menu == key %} class="active" aria-current="page"{% endif %}
+                           data-menu-group="{{ group }}">{{ title }}</a></li>
+                    {% endfor %}
+                </ul>
+            </details>
+            {% endfor %}
+        </nav>
+        <div class="admin-nav-footer">
+            <a href="/logout">{{ icon('logout') }}<span>退出登录</span></a>
+        </div>
+    </aside>
+
+    <div class="admin-workspace">
+        <header class="admin-topbar">
+            <div class="admin-topbar-start">
+                <button type="button" class="admin-icon-button d-lg-none" data-bs-toggle="offcanvas" data-bs-target="#adminNavigation" aria-controls="adminNavigation" aria-label="打开导航">{{ icon('menu') }}</button>
+                <nav aria-label="面包屑">
+                    <ol class="admin-crumbs list-unstyled">
+                        <li><a href="/admin/dashboard">工作台</a></li>
+                        {% if current.group %}<li class="admin-crumb-group">{{ icon('chevron') }}{{ current.group }}</li>{% endif %}
+                        <li aria-current="page">{{ icon('chevron') }}<span>{{ current.title }}</span></li>
+                    </ol>
+                </nav>
+            </div>
+            <div class="admin-topbar-end">
+                <button type="button" class="admin-menu-trigger" data-bs-toggle="modal" data-bs-target="#adminMenuSearch" aria-label="搜索菜单">{{ icon('search') }}<span>搜索菜单</span></button>
+                <div class="admin-topbar-profile"><span class="admin-profile-icon">{{ icon('person') }}</span><span>管理员</span></div>
+            </div>
+        </header>
+        <main id="admin-content" class="main-content admin-main" tabindex="-1" data-page="{{ active_menu }}">
+            {% block content %}{% endblock %}
+        </main>
     </div>
 </div>
 
-<!-- 右侧内容区域 -->
-<div class="main-content">
-    {% block content %}{% endblock %}
+<div id="adminMenuSearch" class="modal fade" tabindex="-1" aria-labelledby="adminMenuSearchTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable admin-menu-dialog">
+        <div class="modal-content">
+            <div class="modal-header"><h2 class="modal-title h5" id="adminMenuSearchTitle">搜索菜单</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button></div>
+            <div class="modal-body">
+                <label for="adminMenuQuery" class="visually-hidden">输入页面或模块名称</label>
+                <div class="admin-menu-input">{{ icon('search') }}<input id="adminMenuQuery" class="form-control" type="search" placeholder="搜索页面或模块，例如 AI 管理" autocomplete="off"></div>
+                <ul id="adminMenuResults" class="admin-menu-results list-unstyled mb-0">
+                    {% for group, glyph, items in groups %}
+                        {% for _, url, title in items %}
+                        <li><a href="{{ url }}">{{ icon(glyph) }}<span>{{ title }}</span><small>{{ group }}</small></a></li>
+                        {% endfor %}
+                    {% endfor %}
+                </ul>
+                <p class="text-muted small mb-0 mt-3" id="adminMenuEmpty" role="status" hidden>没有找到匹配的页面。</p>
+            </div>
+        </div>
+    </div>
 </div>
-
-<!-- 全局 Toast 容器 -->
-<div class="toast-container"></div>
-
+<div class="toast-container" aria-live="polite"></div>
 </body>
 </html>

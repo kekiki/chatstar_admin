@@ -28,7 +28,7 @@
     <h2>商品配置列表</h2>
     <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addProductModal">新增商品</button>
 </div>
-<form action="/admin/product" method="get" class="row g-3 mb-4 align-items-end">
+<form action="/admin/product" method="get" class="row admin-filter-panel g-3 mb-4 align-items-end">
     <div class="col-auto">
         <label>全局关键词</label>
         <input class="form-control" name="keyword" value="{{ keyword }}" placeholder="ID/包名/SKU/货币">
@@ -38,7 +38,6 @@
         <a href="/admin/product" class="btn btn-outline-secondary">重置</a>
     </div>
 </form>
-<hr>
 <style>
     .product-table {
         font-size: 0.85rem;

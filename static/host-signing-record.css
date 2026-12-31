@@ -1,0 +1,9 @@
+body { margin: 0; font: 1rem/1.6 system-ui, sans-serif; color: #1d2a41; background: #f5f7fb; }
+main { box-sizing: border-box; max-width: 56rem; margin: 1.5rem auto; padding: clamp(1rem, 4vw, 2rem); background: #fff; border-radius: .75rem; }
+a { color: #174c9f; }
+label { display: block; font-weight: bold; }
+input { box-sizing: border-box; width: 100%; padding: .65rem; border: 1px solid #637390; border-radius: .35rem; font: inherit; }
+dt { margin-top: .55rem; font-weight: bold; }
+dd { margin-left: 0; overflow-wrap: anywhere; }
+pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1rem; border: 1px solid #dce3f0; }
+@media print { body { background: #fff; } main { margin: 0; padding: 0; } main > a { display: none; } }

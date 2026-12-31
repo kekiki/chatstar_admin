@@ -1,0 +1,95 @@
+{% extends 'base.html' %}
+{% from '_ui.html' import icon %}
+{% block content %}
+<header class="admin-page-head">
+  <div><span class="admin-kicker">运营与资源</span><h1>Party 与预录配置</h1>
+    <p>控制发现页 Party Tab，并为每个预录视频单独设置收费方式。修改后 API 实时生效，无需发版。</p></div>
+  <span class="admin-meta">{{ icon('settings') }}{{ selected_package }}</span>
+</header>
+<form id="party-form" class="vstack gap-3">
+  <section class="admin-surface p-4">
+    <div class="row g-3 align-items-end">
+      <div class="col-md-5">
+        <label class="form-label" for="package_name">应用</label>
+        <select class="form-select" id="package_name" name="package_name" onchange="location.href='/admin/party?package_name='+encodeURIComponent(this.value)">
+          {% for app in apps %}<option value="{{ app.package_name }}"{% if app.package_name == selected_package %} selected{% endif %}>{{ app.app_name }}（{{ app.package_name }}）</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-7 text-md-end"><span class="text-muted small">预录视频默认配置可被下方每一行覆盖。</span></div>
+    </div>
+    <hr>
+    <div class="row g-3">
+      {% for key, label, help in [
+        ('enabled', 'Party Tab 总开关', '关闭后客户端不显示 Party Tab，也不允许新建预录播放。'),
+        ('show_real_online', '显示真实在线主播', '仅展示当前真人在线且可接听的主播。'),
+        ('show_recorded', '显示预录视频', '仅影响 Party 入口和新建预录播放，不影响普通匹配。')
+      ] %}
+      <div class="col-lg-4"><div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" id="{{ key }}" name="{{ key }}"{% if settings[key] %} checked{% endif %}>
+        <label class="form-check-label fw-semibold" for="{{ key }}">{{ label }}</label>
+      </div><div class="form-text">{{ help }}</div></div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="admin-surface p-4">
+    <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+      <div><h2 class="h5 mb-1">预录视频默认收费</h2><p class="text-muted small mb-0">每个视频可在下方单独覆盖；“VIP 免费”只免视频播放费，礼物仍按礼物规则收费。</p></div>
+    </div>
+    <div class="row g-3">
+      <div class="col-md-4"><label class="form-label" for="default_mode">收费方式</label>
+        <select class="form-select" id="default_mode"><option value="paid"{% if settings.default_mode == 'paid' %} selected{% endif %}>正常收费</option><option value="free"{% if settings.default_mode == 'free' %} selected{% endif %}>完全免费</option><option value="vip_free"{% if settings.default_mode == 'vip_free' %} selected{% endif %}>VIP 免费</option></select></div>
+      <div class="col-md-4"><label class="form-label" for="default_free_seconds">免费时长（秒）</label><input class="form-control" type="number" id="default_free_seconds" min="0" max="3600" value="{{ settings.default_free_seconds }}"></div>
+      <div class="col-md-4"><label class="form-label" for="default_price_multiplier">收费倍率</label><input class="form-control" type="number" id="default_price_multiplier" min="0" max="50" step="0.01" value="{{ '%.2f'|format(settings.default_price_multiplier_bps / 10000) }}"><div class="form-text">例如 1.20 表示主播价格 × 1.2。</div></div>
+    </div>
+  </section>
+
+  <section class="admin-surface p-4">
+    <div class="mb-3"><h2 class="h5 mb-1">每个预录视频</h2><p class="text-muted small mb-0">未勾选“单独配置”的视频使用上面的默认配置。视频类型 1/2 都可配置。</p></div>
+    {% if media_rows %}
+    <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>视频</th><th>主播</th><th>单独配置</th><th>收费方式</th><th>免费秒数</th><th>倍率</th></tr></thead><tbody>
+    {% for media in media_rows %}{% set item = settings.videos.get(media.id|string, {}) %}
+      <tr data-media-id="{{ media.id }}">
+        <td><div class="d-flex align-items-center gap-2"><img src="{{ media.resolved_cover or media.resolved_url }}" alt="" style="width:56px;height:40px;object-fit:cover;border-radius:8px"><span>#{{ media.id }} · 类型 {{ media.video_type }}</span></div></td>
+        <td>{{ user_names.get(media.user_id, media.user_id) }}</td>
+        <td><input class="form-check-input video-enabled" type="checkbox"{% if item %} checked{% endif %} aria-label="为视频 {{ media.id }} 单独配置"></td>
+        <td><select class="form-select form-select-sm video-mode"{% if not item %} disabled{% endif %}><option value="paid"{% if item.get('mode') == 'paid' %} selected{% endif %}>正常收费</option><option value="free"{% if item.get('mode') == 'free' %} selected{% endif %}>完全免费</option><option value="vip_free"{% if item.get('mode') == 'vip_free' %} selected{% endif %}>VIP 免费</option></select></td>
+        <td><input class="form-control form-control-sm video-free" type="number" min="0" max="3600" value="{{ item.get('free_seconds', settings.default_free_seconds) }}"{% if not item %} disabled{% endif %}></td>
+        <td><input class="form-control form-control-sm video-multiplier" type="number" min="0" max="50" step="0.01" value="{{ '%.2f'|format(item.get('price_multiplier_bps', settings.default_price_multiplier_bps) / 10000) }}"{% if not item %} disabled{% endif %}></td>
+      </tr>
+    {% endfor %}</tbody></table></div>
+    {% else %}<div class="text-muted">暂无视频类型为 1 或 2 的预录素材。</div>{% endif %}
+  </section>
+  <div class="d-flex justify-content-end"><button class="btn btn-primary" type="submit" id="save-party">保存 Party 设置</button></div>
+</form>
+<script>
+(() => {
+  const form = document.getElementById('party-form');
+  const button = document.getElementById('save-party');
+  form.querySelectorAll('.video-enabled').forEach(input => input.addEventListener('change', () => {
+    const row = input.closest('tr');
+    row.querySelectorAll('.video-mode,.video-free,.video-multiplier').forEach(control => control.disabled = !input.checked);
+  }));
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); button.disabled = true;
+    const multiplierBps = value => Math.round(Number(value) * 10000);
+    const videos = [...form.querySelectorAll('tbody tr')].filter(row => row.querySelector('.video-enabled')?.checked).map(row => ({
+      media_id: Number(row.dataset.mediaId), mode: row.querySelector('.video-mode').value,
+      free_seconds: Number(row.querySelector('.video-free').value),
+      price_multiplier_bps: multiplierBps(row.querySelector('.video-multiplier').value)
+    }));
+    const payload = {
+      package_name: document.getElementById('package_name').value,
+      enabled: document.getElementById('enabled').checked,
+      show_real_online: document.getElementById('show_real_online').checked,
+      show_recorded: document.getElementById('show_recorded').checked,
+      default_mode: document.getElementById('default_mode').value,
+      default_free_seconds: Number(document.getElementById('default_free_seconds').value),
+      default_price_multiplier_bps: multiplierBps(document.getElementById('default_price_multiplier').value),
+      videos
+    };
+    try { await apiRequest('/admin/api/party', 'PUT', payload); } finally { button.disabled = false; }
+  });
+})();
+</script>
+{% endblock %}

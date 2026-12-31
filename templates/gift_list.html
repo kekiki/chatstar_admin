@@ -6,7 +6,7 @@
     <h2>礼物配置列表</h2>
     <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addGiftModal">新增礼物</button>
 </div>
-<form action="/admin/gift" method="get" class="row g-3 mb-4 align-items-end">
+<form action="/admin/gift" method="get" class="row admin-filter-panel g-3 mb-4 align-items-end">
     <div class="col-auto">
         <label>全局关键词</label>
         <input class="form-control" name="keyword" value="{{ keyword }}" placeholder="ID/礼物名称">
@@ -16,7 +16,6 @@
         <a href="/admin/gift" class="btn btn-outline-secondary">重置</a>
     </div>
 </form>
-<hr>
 <style>
     .gift-table {
         font-size: 0.85rem;

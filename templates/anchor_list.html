@@ -6,7 +6,7 @@
     <h2>主播列表</h2>
     <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addAnchorModal">新增主播</button>
 </div>
-<form action="/admin/anchor" method="get" class="row g-3 mb-4 align-items-end">
+<form action="/admin/anchor" method="get" class="row admin-filter-panel g-3 mb-4 align-items-end">
     <input type="hidden" name="page_size" value="{{ page_data.page_size_value }}">
     <div class="col-auto">
         <label for="anchor-keyword" class="form-label">全局关键词</label>
@@ -25,7 +25,6 @@
         <a href="/admin/anchor" class="btn btn-outline-secondary">重置</a>
     </div>
 </form>
-<hr>
 <div class="card">
     <div class="table-responsive">
         <table class="table table-hover table-striped mb-0 compact-table">

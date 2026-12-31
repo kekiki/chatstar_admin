@@ -2,7 +2,7 @@
 {% from "_pagination.html" import render_pagination %}
 {% block content %}
 <h2 class="mb-3">送礼记录</h2>
-<form action="/admin/gift_records" method="get" class="row g-3 mb-3 align-items-end">
+<form action="/admin/gift_records" method="get" class="row admin-filter-panel g-3 mb-3 align-items-end">
     {% for key, label in [('sender_id', '送礼方ID'), ('receiver_id', '收礼方ID'), ('gift_id', '礼物ID')] %}
     <div class="col-auto">
         <label for="{{ key }}">{{ label }}</label>

@@ -5,13 +5,16 @@ from typing import Annotated
 from fastapi import APIRouter, Request, Depends, Query, Body, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import select, or_, cast, String, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from tools import get_page_params, paginate_query
 import models
 from routers.payment_channels import EXTERNAL_CHANNEL_LABELS
+from product_economics import evaluate_product
+from launch_economy import apply_launch_economy, preview as launch_economy_plan
+from routers.host_settlement import check_csrf, csrf_token
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
@@ -104,8 +107,89 @@ async def product_list(
         "apps": apps,
         "page_data": page_data,
         "external_channels": EXTERNAL_CHANNEL_LABELS,
+        "launch_economy_csrf": csrf_token(request),
         "keyword": keyword
     })
+
+
+@router.get("/admin/api/product_economics")
+async def product_economics(
+    request: Request,
+    package_name: str | None = Query(None),
+    id: int | None = Query(None, ge=1),
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(lambda: None),
+):
+    """Preview SKU contribution under the approved 60%/70% terms.
+
+    This is intentionally read-only. It uses the largest configured bonus across
+    payment channels and marks cards/VIP as unpriced instead of claiming they are
+    profitable. Product changes still require the normal catalog write endpoints.
+    """
+    from routers.auth import require_login
+    require_login(request, db)
+    config = (await db.execute(text('''SELECT diamonds_per_usd, net_revenue_bps
+        FROM host_settlement_config WHERE id = 1'''))).mappings().first()
+    if not config or (config['diamonds_per_usd'] or 0) <= 0:
+        raise HTTPException(409, '请先配置钻石 / USD 记账比例')
+    query = select(models.Product).where(models.Product.enabled.is_(True))
+    if package_name:
+        query = query.where(models.Product.package_name == package_name)
+    if id is not None:
+        query = query.where(models.Product.id == id)
+    products = (await db.scalars(query.order_by(models.Product.id))).all()
+    net_bps = config['net_revenue_bps'] if config['net_revenue_bps'] is not None else 10_000
+    return {
+        "code": 200,
+        "config": {"diamonds_per_usd": config['diamonds_per_usd'],
+                   "net_revenue_bps": net_bps},
+        "products": [evaluate_product(product,
+                                       diamonds_per_usd=int(config['diamonds_per_usd']),
+                                       net_revenue_bps=net_bps)
+                     for product in products],
+    }
+
+@router.get("/admin/api/launch_economy_plan")
+async def launch_economy_plan_endpoint(
+    request: Request,
+    package_name: str = Query(..., min_length=1, max_length=100),
+    db: AsyncSession = Depends(get_db),
+    _user=Depends(lambda: None),
+):
+    from routers.auth import require_login
+    require_login(request, db)
+    return {"code": 200, "plan": await launch_economy_plan(db, package_name)}
+
+
+class LaunchEconomyRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    package_name: Annotated[str, Field(min_length=1, max_length=100)]
+    products: Annotated[dict[str, Annotated[int, Field(strict=True, gt=0)]], Field(max_length=7)]
+    welcome: StrictBool = False
+    global_tasks: StrictBool = False
+    csrf: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+@router.post("/admin/api/apply_launch_economy")
+async def apply_launch_economy_endpoint(
+    request: Request,
+    data: LaunchEconomyRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    from routers.auth import require_login
+    require_login(request, db)
+    check_csrf(request, data.csrf)
+    try:
+        await lock_product_writes(db)
+        result = await apply_launch_economy(db, data.package_name, data.products,
+                                            welcome=data.welcome, tasks=data.global_tasks)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return {"code": 200, "msg": "已应用所选商品和奖励配置", "data": result}
+
 
 @router.post("/admin/api/add_product")
 async def add_product(

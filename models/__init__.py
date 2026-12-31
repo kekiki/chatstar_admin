@@ -18,3 +18,6 @@ from .config import AppConfig
 from .transaction import Transaction
 
 __all__ = ['AISettings', 'AdminUser', 'CallAudit', 'CallAuditTransaction', 'AppList', 'AppNewUserReward', 'AppReview', 'AppUser', 'UserReport', 'PayOrder', 'ChatMessage', 'DailyStat', 'DailyUserActivity', 'Media', 'BlackWhiteUser', 'BlackWhiteIp', 'BlackWhiteDevice', 'Product', 'Gift', 'GiftCharge', 'GiftRecord', 'GiftRefund', 'Task', 'AppConfig', 'Transaction']
+
+from .avatar_moderation import AvatarModerationEvent, AvatarReportSnapshot
+from .user_upload import UserUpload

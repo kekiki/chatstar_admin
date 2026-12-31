@@ -10,6 +10,7 @@ from database import get_db
 from models import Transaction
 from models.transaction import ASSET_DIAMOND, TRANSACTION_CALL, TRANSACTION_CHAT, TRANSACTION_GIFT, TRANSACTION_MATCH
 from presence_client import get_online_statuses
+from routers.record_dates import REPORT_TZ
 from tools import get_page_params, paginate_query
 import models
 import random
@@ -31,6 +32,18 @@ def datetime_format(timestamp):
         return str(timestamp)
 
 templates.env.filters["datetime_format"] = datetime_format
+
+
+def report_time(timestamp):
+    if not timestamp:
+        return '-'
+    try:
+        return datetime.datetime.fromtimestamp(int(timestamp), REPORT_TZ).strftime('%Y-%m-%d %H:%M:%S')
+    except Exception:
+        return str(timestamp)
+
+
+templates.env.filters["report_time"] = report_time
 
 
 async def _page_earnings(db: AsyncSession, anchors: list[models.AppUser]):
@@ -104,6 +117,12 @@ async def anchor_list(
     page_data = await paginate_query(db, q, offset, page_size)
     anchors = page_data["list"]
     diamond_earnings, usd_earnings = await _page_earnings(db, anchors)
+    apps_result = await db.execute(select(models.AppList))
+    app_names = {
+        app.package_name: app.app_name
+        for app in apps_result.scalars().all()
+        if app.package_name
+    }
     return templates.TemplateResponse(request, "anchor_list.html", {
         "request": request,
         "active_menu": "anchor",
@@ -111,6 +130,7 @@ async def anchor_list(
         "online_statuses": await get_online_statuses([item.user_id for item in anchors]),
         "diamond_earnings": diamond_earnings,
         "usd_earnings": usd_earnings,
+        "app_names": app_names,
         "keyword": keyword,
         "anchor_type": anchor_type,
     })

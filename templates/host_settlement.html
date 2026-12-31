@@ -88,6 +88,15 @@
                             </div>
                         </div>
                         <div class="row g-2 align-items-end">
+                            <div class="col-sm-4">
+                                <label for="settlement-recruiting-days" class="form-label small mb-1">招募期天数</label>
+                                <div class="input-group">
+                                    <input type="number" class="form-control" id="settlement-recruiting-days" name="recruiting_days"
+                                           min="1" max="365" value="{{ config.recruiting_days or 90 }}">
+                                    <span class="input-group-text" aria-hidden="true">天</span>
+                                </div>
+                                <div class="form-text">新主播开通后按此期限使用招募期分成，默认 90 天。</div>
+                            </div>
                             <div class="col-sm">
                                 <label for="settlement-rate" class="form-label small mb-1">每 1 USD 对应的钻石数</label>
                                 <div class="input-group">
@@ -133,11 +142,20 @@
                 <div class="row g-2 mb-2">
                     {% for kind, label in [('call', '通话'), ('gift', '礼物')] %}
                     <div class="col-sm-4 col-lg-3">
-                        <label for="settlement-{{ kind }}-share" class="form-label small mb-1">{{ label }}分成</label>
+                        <label for="settlement-{{ kind }}-share" class="form-label small mb-1">常规{{ label }}分成</label>
                         <div class="input-group">
                             <input type="number" class="form-control" id="settlement-{{ kind }}-share" name="{{ kind }}_share_percent"
                                    min="0" max="100" step="0.01" value="{{ config[kind ~ '_share_bps']|share_percent }}"
                                    aria-describedby="settlement-shares-help" required>
+                            <span class="input-group-text" aria-hidden="true">%</span>
+                        </div>
+                    </div>
+                    <div class="col-sm-4 col-lg-3">
+                        <label for="settlement-recruiting-{{ kind }}-share" class="form-label small mb-1">招募期{{ label }}分成</label>
+                        <div class="input-group">
+                            <input type="number" class="form-control" id="settlement-recruiting-{{ kind }}-share" name="recruiting_{{ kind }}_share_percent"
+                                   min="0" max="100" step="0.01" value="{{ config['recruiting_' ~ kind ~ '_share_bps']|share_percent }}"
+                                   aria-describedby="settlement-recruiting-shares-help" required>
                             <span class="input-group-text" aria-hidden="true">%</span>
                         </div>
                     </div>
@@ -153,7 +171,8 @@
                     </div>
                 </div>
                 <p id="settlement-net-revenue-help" class="form-text mb-2">默认 100%（不折减）。假设渠道扣 15%，填 85；扣 30%，填 70。钻石折算为 USD 后，先乘此系数，再乘通话或礼物分成比例。系数用于估算，不代表逐笔实际到账；如果钻石折算率已按净额设定，请保留 100%，避免重复扣减。</p>
-                <p id="settlement-shares-help" class="form-text mb-2">适用于所有参与 USD 结算的主播；只影响保存后扣费的有效通话计费段和礼物，不重算已记录的收入或账单。</p>
+                <p id="settlement-recruiting-shares-help" class="form-text mb-2">招募期分成只适用于主播开通后的配置天数内；每笔收入会保存实际适用比例，结束招募期后自动使用常规比例。</p>
+                <p id="settlement-shares-help" class="form-text mb-2">常规比例适用于非招募期主播；只影响保存后扣费的有效通话计费段和礼物，不重算已记录的收入或账单。</p>
                 <div class="alert alert-warning py-2 mb-3 small">保存新比例不会更新协议或让主播重新签署；请先确认新比例与所有受影响主播适用的协议一致。</div>
                 <div class="form-check mb-3">
                     <input type="checkbox" class="form-check-input" id="settlement-shares-confirmed" name="confirmed" value="true" required>
@@ -283,8 +302,8 @@
                                 <span class="text-body-secondary">等待主播在网页签署 {{ config.agreement_version }}</span>
                                 {% elif r.status == 'pending' and r.paypal_agreement_version and (r.signed_version != config.agreement_version or r.paypal_agreement_version != config.agreement_version or not r.paypal_email) %}
                                 <div class="text-body-secondary">旧申请的协议或收款资料已失效。请联系申请人撤回，再通过邮件流程重新建档。</div>
-                                {% elif (r.status in ('approved', 'paused') and not r.paypal_email) or (r.status == 'approved' and r.paypal_agreement_version != config.agreement_version) %}
-                                <span class="text-body-secondary">等待主播在网页确认 PayPal 收款邮箱</span>
+                                {% elif (r.status == 'paused' and not r.paypal_email) or (r.status == 'approved' and r.web_consent_version != 'v2' and (not r.paypal_email or r.paypal_agreement_version != config.agreement_version)) %}
+                                <span class="text-body-secondary">等待核验 PayPal 收款资料</span>
                                 {% elif r.status in ('pending', 'approved', 'active', 'paused') %}
                                 {% if r.web_signature_id %}
                                 <a class="small d-inline-block mb-2" href="/admin/host-settlement/signing/invitations/{{ r.web_signature_id }}">查看网页签署记录</a>
@@ -303,7 +322,12 @@
                                     {% elif r.status == 'active' %}
                                     <button type="submit" class="btn btn-outline-secondary btn-sm" name="action" value="pause">暂停接单</button>
                                     {% else %}
+                                    {% if r.status == 'approved' and r.web_consent_version == 'v2' %}
+                                    <label for="payout-{{ r.account_id }}" class="form-label">已单独核验的 PayPal 收款邮箱</label>
+                                    <input id="payout-{{ r.account_id }}" type="email" name="paypal_email" class="form-control mb-2" maxlength="254" value="{{ r.paypal_email or '' }}" required>
+                                    {% else %}
                                     <input type="hidden" name="paypal_email" value="{{ r.paypal_email }}">
+                                    {% endif %}
                                     <div class="form-check mb-2">
                                         <input type="checkbox" class="form-check-input" id="verify-{{ r.account_id }}" name="verified" value="true" required>
                                         <label class="form-check-label" for="verify-{{ r.account_id }}">已核验 18+、本人身份和 PayPal 收款账户</label>

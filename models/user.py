@@ -25,6 +25,10 @@ class AppUser(Base):
     last_app_version = Column(String(64))
     last_app_build_number = Column(String(64))
     last_app_version_reported_at = Column(BigInteger)
+    # Unix timestamp of the most recent successful login.  Keep this separate
+    # from the app-version report time because an app can report its version
+    # again while reopening an existing session.
+    last_login_time = Column(BigInteger)
     birthday = Column(Integer, default=lambda: int(datetime.datetime.now().timestamp() - 86400 * 365 * 25))
     password = Column(String(255))
     total = Column(Integer, default=0)

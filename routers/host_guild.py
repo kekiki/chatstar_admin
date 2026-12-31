@@ -2,6 +2,7 @@
 import csv
 import io
 import re
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request
@@ -9,7 +10,8 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 
-from routers.host_settlement import (Admin, DB, check_csrf, csrf_token, guild_schema_ready, lock, lock_config,
+from host_signing_config import public_signing_url
+from routers.host_settlement import (Admin, DB, WEB_SIGNATURE_LOOKUP, check_csrf, csrf_token, guild_schema_ready, lock, lock_config,
                                      activate_host_account, notify_applicant, now, parse_fee, parse_share_bps,
                                      row, templates)
 from tools import get_page_params
@@ -173,6 +175,25 @@ async def start_membership(request: Request, admin: Admin, db: DB, csrf: str = F
         raise HTTPException(409, '该账号已有主播身份，请选择「绑定现有主播」')
     if onboarding == 'existing' and not host['is_anchor']:
         raise HTTPException(409, '该账号尚未开通主播身份，请选择「将普通用户转为主播」')
+    recruitment_days = None
+    if public_signing_url():
+        signed_guild = await row(db, '''SELECT s.id FROM host_signing_invitations s
+            JOIN guild_signing_agreements g ON s.agreement_version = g.version AND s.agreement_sha256 = g.sha256
+            WHERE s.kind = 'guild' AND s.subject_id = :id AND s.signed_at IS NOT NULL
+              AND s.party = :party AND g.id = (SELECT MAX(id) FROM guild_signing_agreements)
+            LIMIT 1''', id=guild_id, party=guild['name'])
+        if not signed_guild or commission_bps != 1000:
+            raise HTTPException(409, '请先完成公会网页签约，新版协议的公会佣金为 10%')
+        if onboarding == 'new':
+            terms = await row(db, f'''SELECT c.recruiting_days, ({WEB_SIGNATURE_LOOKUP}) AS signature_id
+                FROM host_applications a JOIN host_settlement_config c ON c.id = 1
+                JOIN host_agreements g ON g.version = c.agreement_version
+                JOIN host_agreement_acceptances ac ON ac.account_id = a.account_id AND ac.user_id = a.user_id
+                     AND ac.version = g.version AND ac.sha256 = g.sha256
+                WHERE a.account_id = :id AND a.status = 'approved' ''', id=owner_id)
+            if not terms or not terms['signature_id']:
+                raise HTTPException(409, '请先通过主播初审并完成个人网页签约，再开通为公会主播')
+            recruitment_days = terms['recruiting_days']
     if onboarding == 'new':
         country, languages = (country or '').strip(), (languages or '').strip()
         if not country or not languages:
@@ -188,6 +209,10 @@ async def start_membership(request: Request, admin: Admin, db: DB, csrf: str = F
                 country, languages, status, updated_at, reviewed_by)
                 VALUES (:id, :uid, :country, :languages, 'active', :at, :admin)'''),
                 dict(id=owner_id, uid=uid, country=country, languages=languages, at=at, admin=admin))
+        if recruitment_days is not None:
+            await db.execute(text('UPDATE host_applications SET recruiting_started_at = :at, '
+                                  'recruiting_until = :until WHERE account_id = :id'),
+                             dict(at=at, until=at + timedelta(days=recruitment_days), id=owner_id))
         notify_applicant(db, uid, '原账号已变更为公会主播，用户 ID 不变。' if owner['language_code'] == 'zh'
                          else 'Your account is now a guild host with the same user ID.')
     elif not host['is_real'] or not app or app['status'] not in ('active', 'paused'):

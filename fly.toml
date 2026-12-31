@@ -5,11 +5,16 @@ primary_region = "sin"
 dockerfile = "Dockerfile"
 
 [env]
+HOST_SIGNING_PUBLIC_URL = "https://api.chatstarapp.xyz/host-signing"
 ENV_MODE = "production"
 CF_ACCESS_REQUIRED = "0"
 ADMIN_PUBLIC_HOST = "admin.chatstarapp.xyz"
 ADMIN_PRESENCE_API_BASE_URL = "https://api.chatstarapp.xyz"
 ADMIN_TRUST_FLY = "1"
+# Match managed asset identity in chatstar-api for version checks and origin takedowns.
+MEDIA_PLAYBACK_BASE_URL = "https://static.chatstarapp.xyz"
+MEDIA_LEGACY_BASE_URLS = "https://pub-0675854993c24f3faa980e803c92fb1b.r2.dev"
+
 # Cloudflare's published origin-facing IP ranges (cloudflare.com/ips).
 ADMIN_CLOUDFLARE_NETWORKS = """
 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18

@@ -31,11 +31,13 @@ SHARE_PERCENT = re.compile(r'(?:[0-9]{1,3}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})')
 AGREEMENT_MAX_BYTES = 100_000
 AGREEMENT_URL = '/admin/host-settlement/agreement'
 REJECTION_REASON_MAX = 500
-WEB_SIGNATURE_LOOKUP = """SELECT s.id FROM host_signing_invitations s
+WEB_SIGNATURE_FILTER = """FROM host_signing_invitations s
     WHERE s.kind = 'personal' AND s.subject_id = a.account_id AND s.user_id = a.user_id
       AND s.email = a.contact_email AND s.agreement_version = g.version AND s.agreement_sha256 = g.sha256
-      AND s.signed_paypal_email = a.paypal_email AND s.signed_at IS NOT NULL
-    ORDER BY s.signed_at DESC LIMIT 1"""
+      AND (s.consent_version = 'v2' OR s.signed_paypal_email = a.paypal_email) AND s.signed_at IS NOT NULL
+    ORDER BY s.signed_at DESC, s.id DESC LIMIT 1"""
+WEB_SIGNATURE_LOOKUP = f"SELECT s.id {WEB_SIGNATURE_FILTER}"
+WEB_CONSENT_LOOKUP = f"SELECT s.consent_version {WEB_SIGNATURE_FILTER}"
 
 
 def usd(cents):
@@ -91,6 +93,32 @@ async def ensure_card_income_column(db):
         ))
 
 
+async def ensure_recruitment_columns(db):
+    """Keep the standalone admin compatible during the API migration rollout."""
+    connection = await db.connection()
+    dialect = db.get_bind().dialect.name
+
+    async def columns(table):
+        return await connection.run_sync(lambda conn: {c['name'] for c in inspect(conn).get_columns(table)})
+
+    guard = ' IF NOT EXISTS' if dialect == 'postgresql' else ''
+    config_columns = await columns('host_settlement_config')
+    for name, definition in {
+        'recruiting_call_share_bps': 'INTEGER NOT NULL DEFAULT 7000 CHECK (recruiting_call_share_bps BETWEEN 0 AND 10000)',
+        'recruiting_gift_share_bps': 'INTEGER NOT NULL DEFAULT 7000 CHECK (recruiting_gift_share_bps BETWEEN 0 AND 10000)',
+        'recruiting_days': 'INTEGER NOT NULL DEFAULT 90',
+    }.items():
+        if name not in config_columns:
+            await db.execute(text(f'ALTER TABLE host_settlement_config ADD COLUMN{guard} {name} {definition}'))
+
+    application_columns = await columns('host_applications')
+    for name, definition in {'recruiting_started_at': 'TIMESTAMP', 'recruiting_until': 'TIMESTAMP'}.items():
+        if name not in application_columns:
+            await db.execute(text(f'ALTER TABLE host_applications ADD COLUMN{guard} {name} {definition}'))
+    await db.execute(text('CREATE INDEX IF NOT EXISTS ix_host_applications_recruiting_until '
+                          'ON host_applications (recruiting_until)'))
+
+
 def lock(db):
     return '' if db.get_bind().dialect.name == 'sqlite' else ' FOR UPDATE'
 
@@ -139,25 +167,28 @@ async def index(request: Request, admin: Admin, db: DB,
                 page: int = Query(1, ge=1, le=10000), search: int | None = Query(None, ge=1),
                 page_size: str = Query('50'), custom_page_size: str | None = Query(None)):
     await ensure_card_income_column(db)
+    await ensure_recruitment_columns(db)
     page, page_size, offset = get_page_params(page, page_size, custom_page_size)
     config = await row(db, '''SELECT recruiting, diamonds_per_usd, call_share_bps, gift_share_bps, net_revenue_bps,
-        card_income_enabled,
-        agreement_version
+        recruiting_call_share_bps, recruiting_gift_share_bps, recruiting_days,
+        card_income_enabled, agreement_version
         FROM host_settlement_config WHERE id = 1''')
     limit = {'offset': (page - 1) * 50, 'search': search}
     web_signing = bool(public_signing_url())
-    h5_record = "NULL"
+    h5_record = h5_consent = "NULL"
     if web_signing:
         connection = await db.connection()
         if await connection.run_sync(lambda conn: inspect(conn).has_table('host_signing_invitations')):
             h5_record = WEB_SIGNATURE_LOOKUP
+            h5_consent = WEB_CONSENT_LOOKUP
     guild_labels = ("(SELECT g.name FROM host_guild_memberships m JOIN host_guilds g ON g.id = m.guild_id "
                     "WHERE m.host_account_id = COALESCE(a.host_account_id, a.account_id) AND m.ended_at IS NULL)"
                     if await guild_schema_ready(db) else 'NULL')
     queries = {
         'applications': f'''SELECT a.*, u.nickname, h.nickname AS host_nickname, {guild_labels} AS guild_name,
             accepted.version AS signed_version, accepted.accepted_at AS signed_at,
-            accepted.sha256 AS signed_sha256, ({h5_record}) AS web_signature_id FROM host_applications a
+            accepted.sha256 AS signed_sha256, ({h5_record}) AS web_signature_id,
+            ({h5_consent}) AS web_consent_version FROM host_applications a
             LEFT JOIN host_settlement_config c ON c.id = 1
             LEFT JOIN host_agreements g ON g.version = c.agreement_version
             LEFT JOIN host_agreement_acceptances accepted ON accepted.account_id = a.account_id
@@ -265,17 +296,20 @@ async def publish_agreement(request: Request, admin: Admin, db: DB, csrf: str = 
 @router.post('/config')
 async def configure(request: Request, admin: Admin, db: DB, csrf: str = Form(...),
                     recruiting: bool = Form(False), card_income_enabled: bool = Form(False),
+                    recruiting_days: int = Form(90, ge=1, le=365),
                     diamonds_per_usd: int | None = Form(None, ge=1, le=1_000_000_000)):
     check_csrf(request, csrf)
     await ensure_card_income_column(db)
+    await ensure_recruitment_columns(db)
     await lock_config(db)
     if recruiting and not await row(db, '''SELECT g.version FROM host_agreements g
             JOIN host_settlement_config c ON c.agreement_version = g.version WHERE c.id = 1'''):
         raise HTTPException(409, '请先发布主播合作协议，才能开放招募')
     await db.execute(text('''UPDATE host_settlement_config SET recruiting = :recruiting,
-        card_income_enabled = :card_income_enabled,
+        card_income_enabled = :card_income_enabled, recruiting_days = :recruiting_days,
         diamonds_per_usd = COALESCE(:rate, diamonds_per_usd) WHERE id = 1'''),
-        {'recruiting': recruiting, 'card_income_enabled': card_income_enabled, 'rate': diamonds_per_usd})
+        {'recruiting': recruiting, 'card_income_enabled': card_income_enabled,
+         'recruiting_days': recruiting_days, 'rate': diamonds_per_usd})
     await db.commit()
     return redirect('applications')
 
@@ -291,6 +325,8 @@ async def configure_shares(request: Request, admin: Admin, db: DB, csrf: str = F
                            call_share_percent: str = Form(..., max_length=6),
                            gift_share_percent: str = Form(..., max_length=6),
                            net_revenue_percent: str = Form(..., max_length=6),
+                           recruiting_call_share_percent: str | None = Form(None, max_length=6),
+                           recruiting_gift_share_percent: str | None = Form(None, max_length=6),
                            confirmed: bool = Form(False)):
     check_csrf(request, csrf)
     call_bps, gift_bps = parse_share_bps(call_share_percent), parse_share_bps(gift_share_percent)
@@ -298,9 +334,18 @@ async def configure_shares(request: Request, admin: Admin, db: DB, csrf: str = F
     if not confirmed:
         raise HTTPException(422, '请先确认新比例与主播适用的合作协议一致')
     await lock_config(db)
+    await ensure_recruitment_columns(db)
+    current = await row(db, 'SELECT recruiting_call_share_bps, recruiting_gift_share_bps FROM host_settlement_config WHERE id = 1')
+    recruitment_call = (parse_share_bps(recruiting_call_share_percent, '招募期通话分成')
+                        if recruiting_call_share_percent is not None else current['recruiting_call_share_bps'])
+    recruitment_gift = (parse_share_bps(recruiting_gift_share_percent, '招募期礼物分成')
+                        if recruiting_gift_share_percent is not None else current['recruiting_gift_share_bps'])
     await db.execute(text('''UPDATE host_settlement_config SET call_share_bps = :call,
-        gift_share_bps = :gift, net_revenue_bps = :net WHERE id = 1'''),
-        {'call': call_bps, 'gift': gift_bps, 'net': net_bps})
+        gift_share_bps = :gift, net_revenue_bps = :net,
+        recruiting_call_share_bps = :recruitment_call,
+        recruiting_gift_share_bps = :recruitment_gift WHERE id = 1'''),
+        {'call': call_bps, 'gift': gift_bps, 'net': net_bps,
+         'recruitment_call': recruitment_call, 'recruitment_gift': recruitment_gift})
     await db.commit()
     return redirect('applications')
 
@@ -378,6 +423,7 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
                  verified: bool = Form(False), paypal_email: str | None = Form(None, max_length=254),
                  rejection_reason: Annotated[str | None, Form(max_length=REJECTION_REASON_MAX)] = None):
     check_csrf(request, csrf)
+    await ensure_recruitment_columns(db)
     reason = None
     if action == 'reject' and rejection_reason:
         reason = rejection_reason.replace('\r\n', '\n').replace('\r', '\n').strip() or None
@@ -409,9 +455,11 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
         if action == 'resume' and (not host or not host['is_anchor']):
             raise HTTPException(409, '独立主播号不存在')
     is_chinese = (user['language_code'] or '').lower().startswith('zh')
+    separate_payout = False
     if provisioning or action == 'resume':
         await lock_config(db)
-        config = await row(db, 'SELECT diamonds_per_usd, agreement_version FROM host_settlement_config WHERE id = 1')
+        config = await row(db, '''SELECT diamonds_per_usd, agreement_version, recruiting_days
+            FROM host_settlement_config WHERE id = 1''')
         if not config or not config['diamonds_per_usd']:
             raise HTTPException(409, '请先设置钻石 / USD 记账比例')
         if provisioning:
@@ -425,12 +473,13 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
                 connection = await db.connection()
                 if not await connection.run_sync(lambda conn: inspect(conn).has_table('host_signing_invitations')):
                     raise HTTPException(503, '请先升级 API 数据库，再使用网页签约')
-                signature = await row(db, f'''SELECT ({WEB_SIGNATURE_LOOKUP}) AS signature_id
+                signature = await row(db, f'''SELECT ({WEB_SIGNATURE_LOOKUP}) AS signature_id, ({WEB_CONSENT_LOOKUP}) AS consent_version
                         FROM host_applications a JOIN host_agreements g ON g.version = :version
                         WHERE a.account_id = :id''', version=version, id=account_id)
                 if not signature or not signature['signature_id']:
                     raise HTTPException(409, '尚无适用的网页签约记录，请发送当前版本的网页签约邀请')
-            if app['paypal_agreement_version'] != version:
+                separate_payout = signature['consent_version'] == 'v2'
+            if not separate_payout and app['paypal_agreement_version'] != version:
                 raise HTTPException(409, 'PayPal 收款确认与当前版本协议不一致，请联系申请人确认')
         guild = action == 'resume' and await guild_member(db, app['host_account_id'] or account_id)
         if action == 'resume' and not guild and await guild_schema_ready(db):
@@ -441,13 +490,21 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
                         AND p.recorded_at >= m.ended_at) LIMIT 1''', id=app['host_account_id'] or account_id)
             if blocked:
                 raise HTTPException(409, '请先在公会结算中核验并恢复个人合作')
-        if not verified or (not guild and (not app['paypal_email'] or app['paypal_email'] != paypal_email)):
+        if separate_payout:
+            paypal_email = (paypal_email or '').strip()
+            if not re.fullmatch(r'[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+', paypal_email):
+                raise HTTPException(422, '请单独核验并录入有效的 PayPal 收款邮箱')
+        if not verified or (not separate_payout and not guild and (not app['paypal_email'] or app['paypal_email'] != paypal_email)):
             raise HTTPException(409, '请核验年龄、本人身份和当前 PayPal 收款账号后再开通')
         if user['is_review'] or (provisioning and user['is_anchor']):
             raise HTTPException(409, '不能把审核账号或现有主播通过该入口首次开通')
         if provisioning:
             if app['host_account_id'] is not None:
                 raise HTTPException(409, '该申请已绑定主播号')
+            if separate_payout:
+                await db.execute(text('UPDATE host_applications SET paypal_email = :email, '
+                                      'paypal_agreement_version = NULL WHERE account_id = :id'),
+                                 {'email': paypal_email, 'id': account_id})
             await activate_host_account(db, account_id, app['user_id'])
             notify_applicant(db, app['user_id'], (
                 '你的主播申请已通过，原账号已变更为主播，用户 ID 不变。可在「我的」查看主播收益。'
@@ -477,9 +534,16 @@ async def review(account_id: int, request: Request, admin: Admin, db: DB, csrf: 
         if reason:
             content += ('\n\n拒绝原因：' if is_chinese else '\n\nReason: ') + reason
         notify_applicant(db, app['user_id'], content)
+    activation_started = now() if provisioning else None
+    activation_until = (activation_started + timedelta(days=int(config['recruiting_days'] or 90))
+                        if activation_started is not None else None)
     await db.execute(text('''UPDATE host_applications SET status = :status, rejection_reason = :reason,
-        updated_at = :now, reviewed_by = :admin WHERE account_id = :id'''),
-        {'status': after, 'reason': reason, 'now': now(), 'admin': admin, 'id': account_id})
+        updated_at = :now, reviewed_by = :admin,
+        recruiting_started_at = COALESCE(:started, recruiting_started_at),
+        recruiting_until = COALESCE(:until, recruiting_until)
+        WHERE account_id = :id'''),
+        {'status': after, 'reason': reason, 'now': now(), 'admin': admin, 'id': account_id,
+         'started': activation_started, 'until': activation_until})
     await db.commit()
     return redirect('applications')
 

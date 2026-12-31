@@ -26,7 +26,11 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h2>商品配置列表</h2>
-    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addProductModal">新增商品</button>
+    <div class="d-flex gap-2">
+        <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#productEconomicsModal">经济性预览</button>
+        <button class="btn btn-outline-success" data-bs-toggle="modal" data-bs-target="#launchEconomyModal">应用首版经济方案</button>
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addProductModal">新增商品</button>
+    </div>
 </div>
 <form action="/admin/product" method="get" class="row admin-filter-panel g-3 mb-4 align-items-end">
     <div class="col-auto">
@@ -155,6 +159,35 @@
         </table>
     </div>
     {{ render_pagination('/admin/product', page_data, {'keyword': keyword}, '商品列表分页') }}
+</div>
+
+<!-- 商品经济性预览 -->
+<div class="modal fade" id="productEconomicsModal" tabindex="-1">
+    <div class="modal-dialog modal-xl">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">商品经济性预览（只读）</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="d-flex gap-2 mb-3">
+                    <select id="economicsPackage" class="form-select" style="max-width: 360px">
+                        <option value="">全部应用</option>
+                        {% for app in apps %}<option value="{{ app.package_name }}">{{ app.app_name }}（{{ app.package_name }}）</option>{% endfor %}
+                    </select>
+                    <button type="button" class="btn btn-primary" id="loadEconomics">重新计算</button>
+                </div>
+                <div class="small text-body-secondary mb-2">按公会主播招募期 70% + 10% 的最坏分配查看，卡片和 VIP 成本未计入。</div>
+                <div id="economicsError" class="alert alert-danger d-none"></div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle" id="economicsTable">
+                        <thead><tr><th>SKU</th><th>价格</th><th>总钻石</th><th>最坏分成成本</th><th>最坏贡献毛利</th><th>状态</th><th>提示</th></tr></thead>
+                        <tbody><tr><td colspan="7" class="text-body-secondary">点击“重新计算”查看</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 
 <!-- 新增商品弹窗 -->
@@ -318,6 +351,45 @@
     </div>
 </div>
 
+<div class="modal fade" id="launchEconomyModal" tabindex="-1" aria-labelledby="launchEconomyTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 id="launchEconomyTitle" class="modal-title">应用首版经济方案</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <label for="launchEconomyPackage" class="form-label">选择 APP（必须明确选择）</label>
+                <select id="launchEconomyPackage" class="form-select mb-3">
+                    <option value="">请选择 APP</option>
+                    {% for app in apps if app.package_name %}
+                    <option value="{{ app.package_name }}">{{ app.app_name or app.package_name }}（{{ app.package_name }}）</option>
+                    {% endfor %}
+                </select>
+                <div id="launchPlanMessage" class="text-body-secondary mb-2" role="status"></div>
+                <div id="launchPlanFields" hidden>
+                    <div id="launchPlanTiers" class="mb-3"></div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" id="launchWelcome" type="checkbox">
+                        <label class="form-check-label" for="launchWelcome" id="launchWelcomeLabel"></label>
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" id="launchTasks" type="checkbox">
+                        <label class="form-check-label" for="launchTasks" id="launchTasksLabel"></label>
+                    </div>
+                </div>
+                <div class="alert alert-warning mb-0">
+                    只改选中的已上架 USD 商品，保留 SKU 和版本范围；不新建或下架。钻石档会清除额外卡片及第三方赠钻；VIP 档只保留原价和 VIP 天数。请先在 Google Play 核对实际售价。未选商品和其他任务不改；已发奖励不追回，未领取的任务按新配置。$49.99 建议暂不选。
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" type="button" data-bs-dismiss="modal">取消</button>
+                <button class="btn btn-success" id="applyLaunchEconomy" type="button" disabled>确认应用</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
 setupModalEnter('addProductModal', 'submitAddProduct');
 setupModalEnter('editProductModal', 'submitEditProduct');
@@ -373,6 +445,114 @@ function getProductFormValues(form) {
         chat_card_num: parseInt(form.find("[name=chat_card_num]").val()) || 0
     };
 }
+
+async function loadProductEconomics() {
+    const packageName = encodeURIComponent($('#economicsPackage').val() || '');
+    const error = $('#economicsError');
+    const body = $('#economicsTable tbody');
+    error.addClass('d-none').text('');
+    body.html('<tr><td colspan="7" class="text-body-secondary">计算中…</td></tr>');
+    try {
+        const response = await fetch('/admin/api/product_economics' + (packageName ? '?package_name=' + packageName : ''), {
+            headers: {'Accept': 'application/json'}, credentials: 'same-origin'
+        });
+        const payload = await response.json();
+        if (!response.ok || payload.code !== 200) throw new Error(payload.detail || payload.msg || '经济性计算失败');
+        body.empty();
+        const products = payload.products || [];
+        if (!products.length) {
+            body.html('<tr><td colspan="7" class="text-body-secondary">没有已启用的商品</td></tr>');
+            return;
+        }
+        for (const product of products) {
+            const worst = product.scenarios.guild_recruiting;
+            const warnings = (product.warnings || []).join('；') || '—';
+            const safe = worst.safe ? '<span class="badge bg-success">可继续评审</span>' : '<span class="badge bg-warning text-dark">需补成本/复核</span>';
+            body.append(`<tr><td>${escapeHtml(product.sku || '')}</td><td>${escapeHtml(product.currency_code)} ${product.price}</td>` +
+                `<td>${product.total_diamonds}</td><td>${escapeHtml(product.currency_code)} ${worst.host_and_guild_cost}</td>` +
+                `<td>${escapeHtml(product.currency_code)} ${worst.contribution_before_vip_cards}</td><td>${safe}</td><td class="small">${escapeHtml(warnings)}</td></tr>`);
+        }
+    } catch (e) {
+        body.html('<tr><td colspan="7" class="text-danger">加载失败</td></tr>');
+        error.removeClass('d-none').text(e.message || '经济性计算失败');
+    }
+}
+
+function escapeHtml(value) {
+    const node = document.createElement('span');
+    node.textContent = value == null ? '' : String(value);
+    return node.innerHTML;
+}
+
+$('#loadEconomics').on('click', loadProductEconomics);
+$('#productEconomicsModal').on('shown.bs.modal', loadProductEconomics);
+
+(() => {
+    const pkg = document.getElementById('launchEconomyPackage');
+    const fields = document.getElementById('launchPlanFields');
+    const options = document.getElementById('launchPlanTiers');
+    const message = document.getElementById('launchPlanMessage');
+    const button = document.getElementById('applyLaunchEconomy');
+    const welcome = document.getElementById('launchWelcome');
+    const tasks = document.getElementById('launchTasks');
+    let requestNumber = 0;
+    pkg.addEventListener('change', async () => {
+        const number = ++requestNumber;
+        button.disabled = fields.hidden = true;
+        options.replaceChildren();
+        welcome.checked = tasks.checked = false;
+        message.textContent = '';
+        if (!pkg.value) return;
+        message.textContent = '加载已配置商品…';
+        try {
+            const response = await fetch('/admin/api/launch_economy_plan?package_name=' + encodeURIComponent(pkg.value));
+            const payload = await response.json();
+            if (number !== requestNumber) return;
+            if (!response.ok) throw new Error(payload.detail || '不能加载方案');
+            const plan = payload.plan;
+            const tierNames = Object.entries(plan.tiers).sort((a, b) => a[1][0] - b[1][0]).map(([key, [price, diamonds, bonus]]) =>
+                [key, `$${price.toFixed(2)} · ${diamonds} 钻 + ${bonus} 赠钻` + (key === '4999' ? '（暂缓）' : '')]);
+            for (const [key, days] of Object.entries(plan.vip_days)) tierNames.push([key, `VIP ${days} 天 · 不附赠`]);
+            for (const [key, name] of tierNames) {
+                const label = document.createElement('label');
+                const select = document.createElement('select');
+                select.className = 'form-select form-select-sm mb-2';
+                select.dataset.tier = key;
+                select.id = 'launch-tier-' + key;
+                label.htmlFor = select.id;
+                label.textContent = name;
+                select.add(new Option('不修改', ''));
+                for (const p of plan.products.filter(p => p.eligible.includes(key))) {
+                    select.add(new Option(`#${p.id} ${p.sku} · $${p.currency_price} · ${p.diamonds || 0}+${p.reward_diamonds || 0} 钻 · 版本 ${p.start_version}–${p.end_version === '0' ? '不限' : p.end_version}`, p.id));
+                }
+                options.append(label, select);
+            }
+            document.getElementById('launchWelcomeLabel').textContent =
+                `本包新用户奖励：${plan.welcome.diamonds} 钻 + ${plan.welcome.match_cards} 匹配卡`;
+            document.getElementById('launchTasksLabel').textContent =
+                `所有包的签到与主播在线奖励：用户 ${plan.user_signin.join('/')} 钻（第 7 天加 1 匹配卡）；主播 ${plan.host_signin.join('/')} 钻；在线 ${plan.host_online_minutes} 分钟 +${plan.host_online_reward} 钻`;
+            message.textContent = '为要修改的档位选择已有商品。不选择的档位保留原配置。';
+            button.disabled = fields.hidden = false;
+        } catch (e) {
+            if (number === requestNumber) message.textContent = e.message;
+        }
+    });
+    button.addEventListener('click', () => {
+        const products = Object.fromEntries([...options.querySelectorAll('select')].filter(s => s.value)
+                                            .map(s => [s.dataset.tier, Number(s.value)]));
+        if (!Object.keys(products).length && !welcome.checked && !tasks.checked) {
+            showToast('请选择要应用的商品或奖励', 'warning');
+            return;
+        }
+        const scope = tasks.checked ? '（含所有包共享的签到和主播在线任务）' : '';
+        if (!window.confirm(`确认应用所选配置到 ${pkg.value}${scope}？`)) return;
+        pkg.disabled = button.disabled = true;
+        apiRequest('/admin/api/apply_launch_economy', 'POST', {package_name: pkg.value, products,
+            welcome: welcome.checked, global_tasks: tasks.checked, csrf: {{ launch_economy_csrf|tojson }}}, {
+            onSuccess: () => location.reload()
+        }).finally(() => { pkg.disabled = button.disabled = false; });
+    });
+})();
 
 $("#submitEditProduct").click(function(){
     const form = $("#editProductForm");

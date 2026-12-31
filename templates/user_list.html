@@ -59,7 +59,6 @@
             <thead class="table-dark">
                 <tr>
                     <th>ID</th>
-                    <th>关联主播ID</th>
                     <th class="small-cell">是否审核</th>
                     <th>所属应用</th>
                     <th>头像</th>
@@ -91,7 +90,6 @@
                         <span class="badge bg-info">主播</span>
                         {% endif %}
                     </td>
-                    <td class="linked-host-id">{{ linked_host_ids.get((item.id, item.user_id), '') }}</td>
                     <td class="small-cell review-status">
                         {% if item.is_review %}
                         <span class="badge bg-success">是</span>
@@ -215,6 +213,7 @@
                             data-device-status="{{ item.device_status }}">编辑</button>
                         <button class="btn btn-sm btn-info change-password-btn ms-1"
                             data-user-id="{{ item.user_id }}">修改密码</button>
+                        <a class="btn btn-sm btn-outline-secondary ms-1" href="/admin/avatar-moderation/{{ item.user_id }}">头像处置</a>
                         {% if not linked_host_ids.get((item.id, item.user_id)) and not item.is_review and item.account_status not in (0, 1) %}
                         <button type="button" class="btn btn-sm btn-outline-primary promote-anchor-btn ms-1"
                             data-user-id="{{ item.user_id }}">切换为主播</button>

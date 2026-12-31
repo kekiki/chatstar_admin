@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% macro hidden_fields() %}
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="version" value="{{ version or '' }}">
+{% if history %}<input type="hidden" name="event_id" value="{{ history[0].id }}">{% endif %}
+{% endmacro %}
+{% macro reason_fields() %}
+<label class="form-label">违规原因
+    <select name="reason" class="form-select" required>
+        <option value="">请选择</option>
+        {% for code, labels in reasons.items() %}<option value="{{ code }}">{{ labels[0] }}</option>{% endfor %}
+    </select>
+</label>
+<label class="form-label">限制更换头像
+    <select name="days" class="form-select">
+        <option value="0">不限（首次违规）</option><option value="1">1 天</option><option value="7">7 天</option>
+    </select>
+</label>
+{% endmacro %}
+{% block content %}
+<h2 class="mb-3">头像审核{% if user %} · {{ user.user_id }}{% endif %}</h2>
+{% if not user %}
+<p>下架头像请先在<a href="/admin/user">用户列表</a>按 ID 查找用户，或从<a href="/admin/user_report">举报列表</a>进入。</p>
+<table class="table">
+    <thead><tr><th>待复审用户</th><th>提交时间</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for id, submitted_at in pending %}
+        <tr><td>{{ id }}</td><td>{{ submitted_at | datetime_format }}</td><td><a href="/admin/avatar-moderation/{{ id }}">审核</a></td></tr>
+    {% else %}<tr><td colspan="3">暂无待审核头像</td></tr>{% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p><a href="/admin/avatar-moderation">返回复审队列</a> · <a href="/admin/user_report">用户举报列表</a></p>
+{% if report_id and not report_version_matches %}
+<p class="alert alert-warning">这条举报没有头像版本，或用户已更换头像。不能按这条举报下架当前头像。</p>
+{% endif %}
+<div class="card card-body mb-3">
+    <h3 class="h5">当前公开头像</h3>
+    {% if is_default %}<p>默认头像</p>
+    {% elif current_avatar %}<img src="{{ current_avatar }}" alt="当前头像" class="img-thumbnail mb-2" style="max-width: 180px; max-height: 180px" referrerpolicy="no-referrer">
+    {% elif version %}<p>外部头像。后台不加载外部图片，下架不会删除外部源文件。</p>
+    {% else %}<p>未设置</p>{% endif %}
+    {% if can_remove %}
+    <form method="post" action="/admin/avatar-moderation/{{ user.user_id }}">
+        {{ hidden_fields() }}
+        {% if report_id %}<input type="hidden" name="report_id" value="{{ report_id }}">{% endif %}
+        {{ reason_fields() }}
+        <p class="small text-muted">下架后将显示默认头像、发送站内通知并复审下一张头像。不会封号。</p>
+        <button class="btn btn-danger" name="action" value="remove">确认下架头像</button>
+    </form>
+    {% elif not report_id and (is_default or not version) and (not history or history[0].action in ['approved', 'cleared']) %}
+    <form method="post" action="/admin/avatar-moderation/{{ user.user_id }}">
+        {{ hidden_fields() }}
+        <button class="btn btn-outline-warning" name="action" value="require_review">复审下一次上传</button>
+    </form>
+    {% endif %}
+</div>
+{% if not report_id and history and history[0].action == 'submitted' %}
+<div class="card card-body mb-3">
+    <h3 class="h5">待审核头像</h3>
+    <p><a href="/admin/avatar-moderation/{{ user.user_id }}/preview/{{ history[0].id }}" target="_blank" rel="noopener">打开待审核图片</a></p>
+    <form method="post" action="/admin/avatar-moderation/{{ user.user_id }}" class="mb-3">
+        {{ hidden_fields() }}
+        <button class="btn btn-success" name="action" value="approve">通过并发布</button>
+    </form>
+    <form method="post" action="/admin/avatar-moderation/{{ user.user_id }}">
+        {{ hidden_fields() }}
+        {{ reason_fields() }}
+        <button class="btn btn-danger" name="action" value="reject">驳回</button>
+    </form>
+</div>
+{% endif %}
+{% if history %}
+<div class="card card-body">
+    <h3 class="h5">处置记录</h3>
+    <table class="table">
+        <thead><tr><th>时间</th><th>状态</th><th>处理人</th><th>原因</th><th>限制到期</th><th>举报 ID</th></tr></thead>
+        <tbody>{% for row in history %}<tr>
+            <td>{{ row.created_at | datetime_format }}</td><td>{{ states[row.action] }}</td><td>{{ row.operator or '-' }}</td>
+            <td>{{ reasons[row.reason][0] if row.reason else '-' }}</td>
+            <td>{{ (row.blocked_until | datetime_format) if row.blocked_until else '-' }}</td><td>{{ row.report_id or '-' }}</td>
+        </tr>{% endfor %}</tbody>
+    </table>
+    {% if not report_id and history[0].action not in ['approved', 'cleared'] %}
+    <form method="post" action="/admin/avatar-moderation/{{ user.user_id }}">
+        {{ hidden_fields() }}
+        <button class="btn btn-outline-secondary" name="action" value="clear">申诉处理：解除复审限制（不恢复旧头像）</button>
+    </form>
+    {% endif %}
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -76,6 +76,17 @@ def _upgrade_user_app_version(sync_conn):
             sync_conn.execute(text(f'ALTER TABLE app_users ADD COLUMN{guard} {name} {definition}'))
 
 
+def _upgrade_user_login_time(sync_conn):
+    from sqlalchemy import inspect, text
+
+    columns = {column['name'] for column in inspect(sync_conn).get_columns('app_users')}
+    guard = ' IF NOT EXISTS' if sync_conn.dialect.name == 'postgresql' else ''
+    if 'last_login_time' not in columns:
+        sync_conn.execute(text(
+            f'ALTER TABLE app_users ADD COLUMN{guard} last_login_time BIGINT'
+        ))
+
+
 def _upgrade_package_payment_channels(sync_conn):
     from sqlalchemy import JSON, bindparam, inspect, text
 
@@ -188,6 +199,7 @@ async def init_db_tables():
         await conn.run_sync(_upgrade_order_product_snapshot)
         await conn.run_sync(_upgrade_media_playback)
         await conn.run_sync(_upgrade_user_app_version)
+        await conn.run_sync(_upgrade_user_login_time)
         await conn.run_sync(_upgrade_host_card_income)
         await conn.run_sync(_upgrade_call_connection_time)
     _tables_initialized = True

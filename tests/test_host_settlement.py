@@ -173,17 +173,20 @@ class HostSettlementAdminTest(unittest.TestCase):
 
             with sqlite3.connect(self.path) as db:
                 db.execute('INSERT INTO host_agreement_acceptances VALUES (?, ?, ?, ?, ?)', (13, 5678, 'v1', digest, '2026-04-01'))
-                db.execute("UPDATE host_applications SET paypal_email='usd@example.org', paypal_agreement_version='v1' WHERE account_id=13")
             activate = {'csrf': self.csrf, 'action': 'activate', 'verified': 'true', 'paypal_email': 'usd@example.org'}
             self.assertEqual(self.client.post(intake + '/13', data=activate).status_code, 409)
             with sqlite3.connect(self.path) as db:
                 db.execute('''UPDATE host_signing_invitations SET verified_at='2026-04-01', signed_at='2026-04-01',
-                    signed_name='Test Name', signed_paypal_email='usd@example.org', consent_version='v1', consent_text='Test consent'
+                    signed_name='Test Name', consent_version='v2', consent_text='Test consent'
                     WHERE kind='personal' AND revoked_at IS NULL''')
             self.assertIn('查看网页签署记录', self.client.get('/admin/host-settlement?search=5678').text)
+            self.assertIn('已单独核验的 PayPal 收款邮箱', self.client.get('/admin/host-settlement?search=5678').text)
+            self.assertEqual(self.client.post(intake + '/13', data=activate | {'paypal_email': ''}).status_code, 422)
+            self.assertEqual(self.client.post(intake + '/13', data=activate | {'verified': 'false'}).status_code, 409)
             self.assertEqual(self.client.post(intake + '/13', data=activate).status_code, 303)
             with sqlite3.connect(self.path) as db:
-                self.assertEqual(db.execute('SELECT status FROM host_applications WHERE account_id=13').fetchone(), ('active',))
+                self.assertEqual(db.execute('SELECT status, paypal_email, paypal_agreement_version FROM host_applications '
+                                            'WHERE account_id=13').fetchone(), ('active', 'usd@example.org', None))
                 self.assertEqual(db.execute('SELECT is_anchor, balance FROM app_users WHERE id=13').fetchone(), (1, 900))
 
     def test_email_intake_with_legacy_recruitment_closed_uses_existing_activation_flow(self):

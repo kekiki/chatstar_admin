@@ -12,6 +12,7 @@
                     <th scope="col">被举报人 ID</th>
                     <th scope="col">举报原因</th>
                     <th scope="col">举报时间</th>
+                    <th scope="col">头像处置</th>
                 </tr>
             </thead>
             <tbody>
@@ -22,9 +23,10 @@
                     <td>{{ item.report_user_id if item.report_user_id is not none else '-' }}</td>
                     <td class="text-wrap text-break">{{ item.reason or '-' }}</td>
                     <td>{{ item.created_time.strftime('%Y-%m-%d %H:%M:%S') if item.created_time else '-' }}</td>
+                    <td>{% if item.report_user_id %}<a href="/admin/avatar-moderation/{{ item.report_user_id }}?report_id={{ item.id }}">核对头像版本</a>{% else %}-{% endif %}</td>
                 </tr>
                 {% else %}
-                <tr><td colspan="5" class="text-center text-muted py-3">暂无举报记录</td></tr>
+                <tr><td colspan="6" class="text-center text-muted py-3">暂无举报记录</td></tr>
                 {% endfor %}
             </tbody>
         </table>

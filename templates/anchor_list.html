@@ -36,6 +36,9 @@
                     <th>主播类型</th>
                     <th class="text-nowrap">任务时区</th>
                     <th class="text-nowrap" title="加载页面时获取的 App 在线状态；AI 主播显示模拟状态">在线状态</th>
+                    <th class="text-nowrap" title="成功登录的时间；历史账号没有记录时显示最近一次版本上报时间">最后登录时间</th>
+                    <th>APP</th>
+                    <th>版本</th>
                     <th class="text-end" title="仅统计 AI 主播通话、匹配、聊天和礼物的历史钻石入账，不扣除退款；真人主播只看美元分成">累计钻石入账</th>
                     <th class="text-end" title="已确认的美元分成，含退款冲正，不扣除出账金额">累计分成 (USD)</th>
                     <th class="small-cell">年龄</th>
@@ -77,6 +80,21 @@
                         {% else %}—{% endif %}
                     </td>
                     <td class="text-nowrap">{{ online_status_badge(online_statuses.get(item.user_id)) }}</td>
+                    <td class="text-nowrap">
+                        {{ (item.last_login_time or item.last_app_version_reported_at) | report_time }}
+                    </td>
+                    <td class="ellipsis-cell" title="{{ item.package_name or '-' }}">
+                        {{ app_names.get(item.package_name, item.package_name or '-') }}
+                    </td>
+                    <td class="text-nowrap">
+                        {% if item.last_app_version %}
+                        {{ item.last_app_version }}{% if item.last_app_build_number %} ({{ item.last_app_build_number }}){% endif %}
+                        {% elif item.registration_app_version %}
+                        {{ item.registration_app_version }} <span class="text-muted">（注册版本）</span>
+                        {% else %}
+                        <span class="text-muted">未上报</span>
+                        {% endif %}
+                    </td>
                     <td class="text-end diamond-earnings">{% if item.is_real %}—{% else %}{{ '{:,}'.format(diamond_earnings.get(item.user_id, 0)) }}{% endif %}</td>
                     <td class="text-end usd-earnings">{% if item.id in usd_earnings %}{{ '{:,.6f}'.format(usd_earnings[item.id]) }}{% else %}—{% endif %}</td>
                     <td class="small-cell">{{ item.age or '-' }}</td>
@@ -121,7 +139,7 @@
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="18" class="text-center text-muted py-3">暂无符合条件的主播</td></tr>
+                <tr><td colspan="22" class="text-center text-muted py-3">暂无符合条件的主播</td></tr>
                 {% endfor %}
             </tbody>
         </table>

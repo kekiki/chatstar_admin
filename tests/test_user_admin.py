@@ -23,7 +23,7 @@ with patch.dict(os.environ, {
 }):
     from auth import create_access_token
     from database import Base
-    from models import AppUser, BlackWhiteUser, Transaction
+    from models import AppList, AppUser, BlackWhiteUser, Transaction
     from models.transaction import (
         ASSET_CALL_CARD, ASSET_DIAMOND, TRANSACTION_CALL, TRANSACTION_CHAT, TRANSACTION_GIFT,
         TRANSACTION_MATCH, TRANSACTION_PURCHASE, TRANSACTION_REFUND,
@@ -189,14 +189,14 @@ class AdminUserListTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn('>是否审核</th>', response.text)
-        self.assertIn('>关联主播ID</th>', response.text)
+        self.assertNotIn('>关联主播ID</th>', response.text)
         self.assertIn('>剩余通话卡</th>', response.text)
         self.assertIn('>剩余匹配卡</th>', response.text)
         self.assertEqual(re.findall(r'<td class="small-cell call-card-count">(\d+)</td>', response.text),
                          ['7', '0', '0', '0', '0'])
         self.assertEqual(re.findall(r'<td class="small-cell match-card-count">(\d+)</td>', response.text),
                          ['3', '5', '0', '0', '0'])
-        self.assertEqual(re.findall(r'<td class="linked-host-id">([^<]*)</td>', response.text), ['9001', '', '', '', ''])
+        self.assertNotIn('linked-host-id', response.text)
         self.assertEqual(re.findall(r'<td class="small-cell review-status">\s*<span[^>]*>([是否])</span>', response.text),
                          ['是', '否', '否', '否', '否'])
         versions = re.findall(r'<td class="app-version">\s*(.*?)\s*</td>', response.text, re.DOTALL)
@@ -221,7 +221,9 @@ class AdminAnchorListTest(unittest.IsolatedAsyncioTestCase):
                 (2, 150000, '2026-05-03'), (2, -150000, '2026-05-04'), (9003, 700000000, '2026-05-04')
             '''))
         users = [
-            AppUser(id=3, user_id=9003, nickname='A&B Real New', is_anchor=True, is_real=True, created_time=3, balance=5555),
+            AppUser(id=3, user_id=9003, nickname='A&B Real New', is_anchor=True, is_real=True, created_time=3, balance=5555,
+                    package_name='com.chatstar.main', last_login_time=1700000000,
+                    last_app_version='2.1.0', last_app_build_number='210'),
             AppUser(id=2, user_id=9002, nickname='A&B Real Old', is_anchor=True, is_real=True, created_time=3),
             AppUser(id=4, user_id=9004, nickname='Other Real', is_anchor=True, is_real=True, created_time=2),
             AppUser(id=1, user_id=9001, nickname='A&B AI', is_anchor=True, is_real=False, created_time=1),
@@ -248,6 +250,7 @@ class AdminAnchorListTest(unittest.IsolatedAsyncioTestCase):
             (9005, 5000, ASSET_DIAMOND, TRANSACTION_GIFT),
         ]
         async with sessions.begin() as db:
+            db.add(AppList(app_name='ChatStar', package_name='com.chatstar.main'))
             db.add_all(users)
             db.add_all(Transaction(user_id=uid, amount=amount, asset_type=asset, transaction_type=kind)
                        for uid, amount, asset, kind in transactions)
@@ -267,6 +270,12 @@ class AdminAnchorListTest(unittest.IsolatedAsyncioTestCase):
     async def test_lists_types_and_keeps_cash_and_diamond_earnings_separate(self):
         response = await self.client.get('/admin/anchor')
         self.assertEqual(response.status_code, 200)
+        self.assertIn('>最后登录时间</th>', response.text)
+        self.assertIn('>APP</th>', response.text)
+        self.assertIn('>版本</th>', response.text)
+        self.assertIn('2023-11-15 06:13:20', response.text)
+        self.assertIn('ChatStar', response.text)
+        self.assertIn('2.1.0 (210)', response.text)
         self.presence.assert_awaited_once_with([9003, 9002, 9004, 9001])
         self.assertIn('<option value="all" selected>', response.text)
         self.assertEqual(re.findall(r'<td class="anchor-type">\s*<span[^>]*>([^<]+)', response.text),

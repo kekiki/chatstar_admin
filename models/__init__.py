@@ -6,6 +6,7 @@ from .new_user_reward import AppNewUserReward
 from .app_review import AppReview
 from .user import AppUser
 from .user_report import UserReport
+from .user_feedback import UserFeedback
 from .order import PayOrder
 from .message import ChatMessage
 from .stat import DailyStat, DailyUserActivity
@@ -17,7 +18,7 @@ from .task import Task
 from .config import AppConfig
 from .transaction import Transaction
 
-__all__ = ['AISettings', 'AdminUser', 'CallAudit', 'CallAuditTransaction', 'AppList', 'AppNewUserReward', 'AppReview', 'AppUser', 'UserReport', 'PayOrder', 'ChatMessage', 'DailyStat', 'DailyUserActivity', 'Media', 'BlackWhiteUser', 'BlackWhiteIp', 'BlackWhiteDevice', 'Product', 'Gift', 'GiftCharge', 'GiftRecord', 'GiftRefund', 'Task', 'AppConfig', 'Transaction']
+__all__ = ['AISettings', 'AdminUser', 'CallAudit', 'CallAuditTransaction', 'AppList', 'AppNewUserReward', 'AppReview', 'AppUser', 'UserReport', 'UserFeedback', 'PayOrder', 'ChatMessage', 'DailyStat', 'DailyUserActivity', 'Media', 'BlackWhiteUser', 'BlackWhiteIp', 'BlackWhiteDevice', 'Product', 'Gift', 'GiftCharge', 'GiftRecord', 'GiftRefund', 'Task', 'AppConfig', 'Transaction']
 
 from .avatar_moderation import AvatarModerationEvent, AvatarReportSnapshot
 from .user_upload import UserUpload

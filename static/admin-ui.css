@@ -48,8 +48,7 @@ body { min-height: 100vh; }
 .admin-nav-head { min-height: var(--admin-topbar-height); flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: .45rem; padding: .55rem 1rem; border-bottom: 1px solid var(--admin-navy-line); }
 .admin-brand { display: inline-flex; align-items: center; gap: .65rem; color: white; text-decoration: none; }
 .admin-brand:hover { color: white; }
-.admin-brand-mark { flex: 0 0 auto; display: inline-grid; place-items: center; width: 34px; height: 34px; color: white; background: #376cec; border: 1px solid #6189ee; border-radius: 10px; }
-.admin-brand-mark .admin-icon { width: 23px; height: 23px; }
+.admin-brand-mark { flex: 0 0 auto; display: block; width: 34px; height: 34px; object-fit: contain; border-radius: 25%; }
 .admin-brand-name { display: grid; white-space: nowrap; line-height: 1.2; }
 .admin-brand-name strong { font-size: 1rem; letter-spacing: -.025em; }
 .admin-brand-name > span { font-size: .6875rem; letter-spacing: .07em; color: #b5c6e2; margin-top: .17rem; }
@@ -253,7 +252,7 @@ body { min-height: 100vh; }
 .login-orbits i:nth-child(2) { inset: 3%; transform: rotate(27deg) scaleY(.62); }
 .login-orbits i:nth-child(3) { inset: 16%; transform: rotate(87deg) scaleY(.73); }
 .login-orbits i::after { content: ''; position: absolute; width: 8px; height: 8px; background: #91b1ff; border-radius: 50%; left: 10%; top: 17%; }
-.login-orbits > .admin-icon { width: 23%; height: 23%; color: #9dbbff; }
+.login-orbit-logo { position: relative; width: 25%; height: auto; border-radius: 25%; box-shadow: 0 8px 28px rgb(12 9 33 / 40%); }
 .login-form-area { display: grid; place-items: center; padding: clamp(1.3rem, 5vw, 4rem); }
 .login-form-wrap { width: min(100%, 25rem); }
 .login-lock { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 11px; color: var(--admin-primary-dark); background: var(--admin-primary-soft); margin-bottom: 1.05rem; }

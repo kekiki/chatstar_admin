@@ -1,0 +1,71 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+  <h1 class="h3 mb-0">用户反馈</h1>
+  <span class="badge text-bg-warning">{{ pending_count }} 条待处理</span>
+</div>
+<p class="text-body-secondary">查看用户和主播从 App 提交的问题或建议。此处标记处理状态，不会发送站内消息。</p>
+<div class="card mb-3">
+  <div class="card-body">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="feedback-status">处理状态</label>
+        <select class="form-select" id="feedback-status" name="status">
+          {% for value, label in [('pending', '待处理'), ('resolved', '已处理'), ('all', '全部')] %}
+          <option value="{{ value }}"{% if status == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="feedback-category">反馈类型</label>
+        <select class="form-select" id="feedback-category" name="category">
+          <option value="">全部类型</option>
+          {% for value, label in categories.items() %}
+          <option value="{{ value }}"{% if category == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-6 col-lg-3">
+        <label class="form-label" for="feedback-user-id">用户 ID</label>
+        <input class="form-control" id="feedback-user-id" name="user_id" inputmode="numeric"
+               pattern="[0-9]+" maxlength="10" value="{{ user_id or '' }}" placeholder="输入用户 ID">
+      </div>
+      <div class="col-auto">
+        <button class="btn btn-primary" type="submit">筛选</button>
+        <a class="btn btn-outline-secondary" href="/admin/user-feedback">重置</a>
+      </div>
+    </form>
+  </div>
+</div>
+<div class="card">
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead><tr><th>编号</th><th>类型与内容</th><th>提交人</th><th>提交时间（北京时间）</th><th>状态</th><th><span class="visually-hidden">操作</span></th></tr></thead>
+      <tbody>
+      {% for item in rows %}
+      <tr>
+        <td>#{{ item.id }}</td>
+        <td style="min-width: 15rem; max-width: 32rem">
+          <div class="fw-semibold">{{ categories.get(item.category, '其他') }}</div>
+          <div class="text-body-secondary small text-break" dir="auto">{{ item.content | truncate(110, true, '…') }}</div>
+        </td>
+        <td class="text-nowrap">{{ item.user_id }}<br><small class="text-body-secondary">{{ '主播' if item.is_anchor else '用户' }}</small></td>
+        <td class="text-nowrap">{{ display_time(item.created_at) }}</td>
+        <td><span class="badge {{ 'text-bg-success' if item.resolved_at else 'text-bg-warning' }}">{{ '已处理' if item.resolved_at else '待处理' }}</span></td>
+        <td class="text-nowrap"><a class="btn btn-sm btn-outline-primary" href="/admin/user-feedback/{{ item.id }}" aria-label="查看反馈 {{ item.id }}">查看</a></td>
+      </tr>
+      {% else %}
+      <tr><td class="p-4 text-center text-body-secondary" colspan="6">没有符合条件的反馈。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 p-3">
+    <span class="text-body-secondary small">共 {{ total }} 条 · 第 {{ page }} / {{ pages }} 页</span>
+    <nav class="d-flex gap-2" aria-label="用户反馈分页">
+      {% if page > 1 %}<a class="btn btn-sm btn-outline-secondary" href="?{{ query_string }}&amp;page={{ page - 1 }}">上一页</a>{% endif %}
+      {% if page < pages %}<a class="btn btn-sm btn-outline-secondary" href="?{{ query_string }}&amp;page={{ page + 1 }}">下一页</a>{% endif %}
+    </nav>
+  </div>
+</div>
+{% endblock %}

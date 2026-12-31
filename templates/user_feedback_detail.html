@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% block content %}
+<a class="btn btn-sm btn-outline-secondary mb-3" href="/admin/user-feedback?status=all">返回反馈列表</a>
+<div class="card">
+  <div class="card-body">
+    <div class="d-flex align-items-center flex-wrap gap-2 mb-3">
+      <h1 class="h3 mb-0">反馈 #{{ entry.id }}</h1>
+      <span class="badge {{ 'text-bg-success' if entry.resolved_at else 'text-bg-warning' }}">{{ '已处理' if entry.resolved_at else '待处理' }}</span>
+    </div>
+    <dl class="row">
+      <dt class="col-sm-3">反馈类型</dt><dd class="col-sm-9">{{ categories.get(entry.category, '其他') }}</dd>
+      <dt class="col-sm-3">用户 ID</dt><dd class="col-sm-9">{{ entry.user_id }} · {{ '主播' if entry.is_anchor else '用户' }}</dd>
+      <dt class="col-sm-3">提交时间</dt><dd class="col-sm-9">{{ display_time(entry.created_at) }}（北京时间）</dd>
+      <dt class="col-sm-3">App 版本</dt><dd class="col-sm-9">{{ entry.app_version or '—' }}{% if entry.package_name %} · {{ entry.package_name }}{% endif %}</dd>
+      {% if entry.resolved_at %}
+      <dt class="col-sm-3">处理记录</dt><dd class="col-sm-9">{{ display_time(entry.resolved_at) }}（北京时间） · {{ entry.resolved_by or '—' }}</dd>
+      {% endif %}
+    </dl>
+    <h2 class="h5">反馈内容</h2>
+    <div class="p-3 mb-3 bg-body-tertiary rounded text-break" style="white-space:pre-wrap" dir="auto">{{ entry.content }}</div>
+    <form method="post" action="/admin/user-feedback/{{ entry.id }}/status">
+      <button class="btn {{ 'btn-outline-secondary' if entry.resolved_at else 'btn-primary' }}" type="submit" name="status"
+              value="{{ 'pending' if entry.resolved_at else 'resolved' }}">{{ '改回待处理' if entry.resolved_at else '标记为已处理' }}</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

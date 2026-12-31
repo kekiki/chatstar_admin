@@ -19,6 +19,7 @@ from routers.payment_channels import router as payment_channels_router
 from routers.new_user_rewards import router as new_user_rewards_router
 from routers.discovery_operations import router as discovery_operations_router
 from routers.booking_records import router as booking_records_router
+from routers.user_feedback import router as user_feedback_router
 from routers.ai_management import router as ai_management_router
 from routers.party_management import router as party_management_router
 
@@ -65,7 +66,7 @@ for route_group in (
     dashboard_router, user_router, user_report_router, avatar_moderation_router, anchor_router, host_settlement_router, host_guild_router,
     call_records_router, gift_records_router, order_router, app_list_router, app_review_router, product_router, gift_router, media_router,
     task_router, app_config_router, payment_channels_router, new_user_rewards_router, black_white_router,
-    discovery_operations_router, booking_records_router, ai_management_router, party_management_router, host_signing_router,
+    discovery_operations_router, booking_records_router, ai_management_router, party_management_router, host_signing_router, user_feedback_router,
 ):
     app.include_router(route_group, dependencies=[Depends(require_login)])
 

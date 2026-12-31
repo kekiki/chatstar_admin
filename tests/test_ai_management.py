@@ -78,7 +78,17 @@ class AIManagementTest(unittest.IsolatedAsyncioTestCase):
         login = await self.client.get('/login')
         self.assertIn('href="/static/admin-ui.css"', login.text)
         self.assertIn('autocomplete="current-password"', login.text)
-        for path, media_type in (('/static/admin-ui.css', 'text/css'), ('/static/admin-ui.js', 'javascript')):
+        logo = '/static/chatstar-app-logo.webp'
+        self.assertIn(f'class="login-orbit-logo" src="{logo}"', login.text)
+        self.login()
+        page = await self.client.get(PAGE)
+        self.assertEqual(page.status_code, 200)
+        for response in (login, page):
+            self.assertIn(f'class="admin-brand-mark" src="{logo}"', response.text)
+            self.assertIn(f'rel="icon" type="image/webp" href="{logo}"', response.text)
+        for path, media_type in (
+            ('/static/admin-ui.css', 'text/css'), ('/static/admin-ui.js', 'javascript'), (logo, 'image/webp'),
+        ):
             response = await self.client.get(path)
             self.assertEqual(response.status_code, 200)
             self.assertIn(media_type, response.headers['content-type'])

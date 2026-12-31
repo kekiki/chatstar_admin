@@ -77,16 +77,7 @@
                                 <a href="{{ settlement_url }}/signing">协议管理（编辑与发布协议）</a>
                             </div>
                         </div>
-                        <div class="form-check form-switch mb-3">
-                            <input type="checkbox" class="form-check-input" role="switch" id="settlement-card-income"
-                                   name="card_income_enabled" value="true" aria-describedby="settlement-card-income-help"
-                                   {% if config.card_income_enabled %}checked{% endif %}>
-                            <label for="settlement-card-income" class="form-check-label fw-semibold">通话卡 / 匹配卡计入主播收益</label>
-                            <div id="settlement-card-income-help" class="form-text">
-                                开启后，新版客户端使用通话卡或匹配卡时，按主播通话价格计入 1 分钟主播收益；旧版客户端仍按原规则不计入。
-                                已开始的通话不受开关切换影响。
-                            </div>
-                        </div>
+                        <p class="form-text mb-3">通话卡、匹配卡用于已开通结算的真人主播时，按确认的有效通话时长计入主播收益，无需单独开启。</p>
                         <div class="row g-2 align-items-end">
                             <div class="col-sm-4">
                                 <label for="settlement-recruiting-days" class="form-label small mb-1">招募期天数</label>

@@ -25,6 +25,7 @@ class ProductEconomicsTest(unittest.TestCase):
         )
         result = evaluate_product(product, diamonds_per_usd=1000)
         self.assertEqual(len(result['warnings']), 2)
+        self.assertIn('会计入主播收益', result['warnings'][0])
         self.assertFalse(result['scenarios']['personal_regular']['safe'])
 
 

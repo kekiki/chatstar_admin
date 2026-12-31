@@ -1,16 +1,25 @@
+{% set app_logo_src = '/static/chatstar-app-logo.webp' %}
+
 {% macro icon(name, class='') -%}
 <svg class="admin-icon{% if class %} {{ class }}{% endif %}" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#ui-{{ name }}"/></svg>
 {%- endmacro %}
 
+{% macro app_logo(class, size) -%}
+<img class="{{ class }}" src="{{ app_logo_src }}" alt="" width="{{ size }}" height="{{ size }}">
+{%- endmacro %}
+
+{% macro favicon() -%}
+<link rel="icon" type="image/webp" href="{{ app_logo_src }}">
+{%- endmacro %}
+
 {% macro brand() -%}
-<span class="admin-brand-mark" aria-hidden="true">{{ icon('brand') }}</span>
+{{ app_logo('admin-brand-mark', 34) }}
 <span class="admin-brand-name"><strong>ChatStar</strong><span>管理后台</span></span>
 {%- endmacro %}
 
 {% macro symbols() -%}
 <svg xmlns="http://www.w3.org/2000/svg" class="admin-symbols" width="0" height="0" aria-hidden="true" focusable="false">
   <defs fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-    <symbol id="ui-brand" viewBox="0 0 24 24"><path d="M10 3.2 11.7 8.3 17 10l-5.3 1.7L10 17l-1.7-5.3L3 10l5.3-1.7L10 3.2Z" fill="currentColor" stroke="none"/><path d="m18 13 .8 2.4 2.4.8-2.4.8-.8 2.4-.8-2.4-2.4-.8 2.4-.8.8-2.4Z" fill="currentColor" stroke="none"/><path d="M5 17.5 3.7 20l3.7-1.1"/></symbol>
     <symbol id="ui-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/></symbol>
     <symbol id="ui-users" viewBox="0 0 24 24"><circle cx="9" cy="7.5" r="3"/><path d="M3 20v-2.2A3.8 3.8 0 0 1 6.8 14h4.4a3.8 3.8 0 0 1 3.8 3.8V20m2-15a3 3 0 0 1 0 6m4 9v-2.2a3.8 3.8 0 0 0-3-3.7"/></symbol>
     <symbol id="ui-file" viewBox="0 0 24 24"><path d="M7 3.5h7l5 5v11a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z"/><path d="M14 3.5v5h5M9 13h6m-6 4h6"/></symbol>

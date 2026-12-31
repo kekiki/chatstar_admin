@@ -43,7 +43,7 @@ def evaluate_product(product, *, diamonds_per_usd: int, net_revenue_bps: int = 1
     diamond_value = Decimal(total_diamonds) / Decimal(diamonds_per_usd)
     warnings = []
     if any(int(getattr(product, field, 0) or 0) > 0 for field in ("call_card_num", "match_card_num", "chat_card_num")):
-        warnings.append("卡片成本未计入；启用卡片产生主播收益前必须单独定价核算")
+        warnings.append("卡片成本未计入；通话卡和匹配卡用于有效真人通话时会计入主播收益，请单独核算核销成本")
     if int(product.vip_days or 0) > 0:
         warnings.append("VIP权益成本未计入；请补充支付渠道和权益成本后再判定盈利")
 

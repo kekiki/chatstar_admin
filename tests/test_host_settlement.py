@@ -360,12 +360,25 @@ class HostSettlementAdminTest(unittest.TestCase):
         self.assertIn('入驻与结算配置', html)
         self.assertIn('value="1000"', html)
         self.assertIn('role="switch"', html)
+        self.assertNotIn('name="card_income_enabled"', html)
+        self.assertIn('无需单独开启', html)
         self.assertEqual(self.client.post(path + '/config', data={
             'csrf': self.csrf, 'diamonds_per_usd': 1250,
         }).status_code, 303)
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute('SELECT recruiting, diamonds_per_usd FROM host_settlement_config').fetchone(),
                              (0, 1250))
+            self.assertNotIn('card_income_enabled',
+                             {column[1] for column in db.execute('PRAGMA table_info(host_settlement_config)')})
+
+    def test_old_config_form_cannot_change_legacy_card_setting(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute('ALTER TABLE host_settlement_config ADD COLUMN card_income_enabled BOOLEAN DEFAULT FALSE')
+        self.assertEqual(self.client.post('/admin/host-settlement/config', data={
+            'csrf': self.csrf, 'card_income_enabled': 'true',
+        }).status_code, 303)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT card_income_enabled FROM host_settlement_config').fetchone(), (0,))
 
     def test_share_configuration_is_independent_and_requires_confirmation(self):
         path = '/admin/host-settlement'

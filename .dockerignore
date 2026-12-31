@@ -8,12 +8,14 @@
 !database.py
 !host_signing_config.py
 !image_utils.py
+!launch_economy.py
 !login_guard.py
 !localized_text.py
 !main.py
 !media_playback.py
 !party_settings.py
 !presence_client.py
+!product_economics.py
 !r2_client.py
 !tools.py
 !models/
